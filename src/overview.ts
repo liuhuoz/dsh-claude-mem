@@ -17,7 +17,7 @@
 import { readFile } from 'node:fs/promises'
 import { homedir } from 'node:os'
 import path from 'node:path'
-import type { InjectionSection, Overview, OverviewOptions } from './overview-types.js'
+import type { InjectionField, InjectionSection, Overview, OverviewOptions } from './overview-types.js'
 import { readDistributions } from './distributions.js'
 import { mcpClientReading } from './mcp-presence.js'
 import { parseHealth } from './probe.js'
@@ -32,6 +32,66 @@ type Settled<T> = { ok: true; value: T } | { ok: false }
 
 
 const DEFAULT_TIMEOUT_MS = 4_000
+
+/**
+ * The fields the card shows one at a time, in the viewer's section order: the
+ * label it writes and the column claude-mem keeps the same text in. The request
+ * is not here — it is the card's headline, so a button for it would only repeat
+ * the title. Both sources — the worker's summaries endpoint and the
+ * recent-context block — are projected onto this one list, so a label only the
+ * block invents never reaches the card.
+ */
+const SUMMARY_FIELDS = [
+  { label: 'Investigated', column: 'investigated' },
+  { label: 'Learned', column: 'learned' },
+  { label: 'Completed', column: 'completed' },
+  { label: 'Next Steps', column: 'next_steps' },
+  { label: 'Notes', column: 'notes' },
+] as const
+
+/**
+ * A label's lookup key: case, spacing, punctuation and underscores fold away, so
+ * the worker's `next_steps` column and a block's `Next Steps:` heading land on
+ * the same key.
+ * @param label - the raw label, from either source.
+ * @returns the folded key.
+ */
+function fieldKey(label: string): string {
+  return label.toLowerCase().replace(/[^a-z0-9]/g, '')
+}
+
+/**
+ * Keep only the fields the card knows, in the card's order.
+ *
+ * Empty values are dropped (a label with nothing under it is not a field) and
+ * the first occurrence wins: claude-mem's block repeats a label when it appends
+ * a pending summary, and the summary's own text is the earlier one.
+ * @param fields - every labelled field a source carried.
+ * @returns the known fields, canonically labelled, unknown labels dropped.
+ */
+function orderFields(fields: readonly InjectionField[]): InjectionField[] {
+  const byKey = new Map<string, string>()
+  for (const field of fields) {
+    const key = fieldKey(field.label)
+    if (field.value.length > 0 && !byKey.has(key)) byKey.set(key, field.value)
+  }
+  return SUMMARY_FIELDS.flatMap((field) => {
+    const value = byKey.get(fieldKey(field.column))
+    return value === undefined ? [] : [{ label: field.label, value }]
+  })
+}
+
+/**
+ * A stamp in the format the block writes, in local time.
+ * @param epoch - milliseconds since the epoch.
+ * @returns e.g. `2026/11/28 23:48:01`.
+ */
+function summaryStamp(epoch: number): string {
+  const at = new Date(epoch)
+  const part = (value: number): string => String(value).padStart(2, '0')
+  return at.getFullYear() + '/' + part(at.getMonth() + 1) + '/' + part(at.getDate())
+    + ' ' + part(at.getHours()) + ':' + part(at.getMinutes()) + ':' + part(at.getSeconds())
+}
 
 /**
  * Split claude-mem's recent-context block into its memory and its summaries.
@@ -75,8 +135,10 @@ export function splitContextBlock(body: string): { text: string; sections: Injec
       fields.push({ label: (match[1] ?? '').trim(), value: (match[2] ?? '').trim() })
     }
     const stamped = (fields.find((field) => /^date$/i.test(field.label))?.value ?? '').trim().split('\n')[0]?.trim() ?? ''
-    const kept = fields.filter((field) => !/^date$/i.test(field.label))
-    const request = kept.find((field) => /^request$/i.test(field.label))?.value ?? ''
+    const labelled = fields.filter((field) => !/^date$/i.test(field.label))
+    // The request leaves the field list: it is the card's headline.
+    const request = labelled.find((field) => fieldKey(field.label) === 'request')?.value ?? ''
+    const kept = orderFields(labelled)
     const parsed = stamped.length > 0 ? Date.parse(stamped.replace(/\//g, '-')) : Number.NaN
     sections.push({ prompt: 'Prompt #' + prompt, date: stamped, at: Number.isNaN(parsed) ? 0 : parsed, request, fields: kept })
   }
@@ -165,6 +227,59 @@ async function readSavings(options: OverviewOptions): Promise<Overview['savings'
     }
   } catch {
     return null
+  }
+}
+
+/**
+ * The session card, from the newest summary the worker holds.
+ *
+ * The worker's summaries endpoint carries every field the viewer shows, so the
+ * card matches the viewer by construction: the viewer's field order, empty
+ * columns dropped, and the row's own `created_at` for the stamp. A worker that
+ * predates this endpoint answers nothing, and the caller falls back to the
+ * recent-context block.
+ * @param options - resolved worker URL plus test seams.
+ * @param newest - the newest session that produced a summary, for its project.
+ * @returns the card, or null when the endpoint carried no summary.
+ */
+async function readSummaryInjection(
+  options: OverviewOptions,
+  newest: { readonly project: string; readonly startedAt: number },
+): Promise<Overview['injection']> {
+  const response = await getJson(options, '/api/summaries?project=' + encodeURIComponent(newest.project) + '&limit=1')
+  const body = response.ok ? record(response.value) : undefined
+  const items = Array.isArray(body?.items) ? body.items : []
+  const entry = record(items[0])
+  if (entry === undefined) return null
+  const fields: InjectionField[] = []
+  for (const field of SUMMARY_FIELDS) {
+    const value = text(entry[field.column])
+    if (value !== undefined) fields.push({ label: field.label, value })
+  }
+  const request = text(entry.request) ?? ''
+  // A summary with nothing but its request still renders: the headline is the
+  // whole card in that case.
+  if (fields.length === 0 && request.length === 0) return null
+  const at = num(entry.created_at_epoch) ?? 0
+  const id = num(entry.id)
+  // Only the no-section branch of the card reads this text; sections carry the
+  // same fields, rendered through the field buttons.
+  const plain = [request, ...fields.map((field) => '**' + field.label + ':** ' + field.value)]
+    .filter((line) => line.length > 0)
+    .join('\n')
+  return {
+    project: newest.project,
+    at: at > 0 ? at : newest.startedAt,
+    chars: plain.length,
+    lines: plain.split('\n').length,
+    text: plain,
+    sections: [{
+      prompt: id === undefined ? 'Summary' : 'Summary #' + id,
+      date: at > 0 ? summaryStamp(at) : '',
+      at,
+      request,
+      fields,
+    }],
   }
 }
 
@@ -281,8 +396,10 @@ export async function buildOverview(options: OverviewOptions): Promise<Overview>
 
   // Injection project: the newest session that produced a summary.
   const newest = summarySessions.slice().sort((a, b) => b.startedAt - a.startedAt)[0]
-  let injectionOut: Overview['injection'] = null
-  if (newest !== undefined) {
+  let injectionOut: Overview['injection'] = newest === undefined ? null : await readSummaryInjection(options, newest)
+  // The block stays the fallback: a worker that predates the summaries endpoint
+  // answers nothing above, and this path is exactly what it always was.
+  if (newest !== undefined && injectionOut === null) {
     const context = await getJson(options, '/api/context/recent?project=' + encodeURIComponent(newest.project))
     const contextBody = context.ok ? record(context.value) : undefined
     const blocks = Array.isArray(contextBody?.content) ? contextBody.content : []

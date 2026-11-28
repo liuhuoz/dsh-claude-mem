@@ -121,7 +121,7 @@ describe('buildOverview', () => {
     const { sections } = splitContextBlock(body)
     expect(sections.map((section) => section.prompt)).toEqual(['Prompt #26', 'Prompt #19'])
     expect(sections[0]?.date).toBe('2026/11/24 18:54:11')
-    expect(sections[0]?.fields.map((field) => field.label)).toEqual(['Request'])
+    expect(sections[0]?.fields.map((field) => field.label)).toEqual([])
     expect(sections[0]?.request).toBe('newer ask')
     expect(sections[1]?.request).toBe('older ask')
   })
@@ -149,7 +149,6 @@ describe('buildOverview', () => {
     expect(sections[0]?.request).toBe('rebuild the changelog')
     expect(sections[1]?.request).toBe('ship 1.1.0')
     expect(sections[0]?.fields).toEqual([
-      { label: 'Request', value: 'rebuild the changelog' },
       { label: 'Completed', value: 'moved the notes' },
     ])
   })
@@ -163,6 +162,72 @@ describe('buildOverview', () => {
     })
     expect(overview.injection).toMatchObject({ project: 'a', lines: 2 })
     expect(overview.injection?.chars).toBe('line one\nline two'.length)
+    expect(overview.injection?.sections).toEqual([])
+  })
+
+  it('builds the session card from the summaries endpoint, in the viewer order', async () => {
+    const epoch = Date.UTC(2026, 10, 28, 15, 48, 1)
+    const overview = await buildOverview({
+      baseUrl: 'http://127.0.0.1:37777',
+      now: NOW,
+      fetchImpl: fakeFetch({
+        ...payloads,
+        '/api/summaries?project=a&limit=1': {
+          items: [{
+            id: 812,
+            project: 'a',
+            request: 'reopen Chroma',
+            investigated: 'read the launcher',
+            learned: 'the launcher pins uvx',
+            completed: 'flipped the flag',
+            next_steps: 'verify startup',
+            notes: 'watch the backend CPU',
+            created_at: '2026-11-28T15:48:01.545Z',
+            created_at_epoch: epoch,
+          }],
+        },
+      }),
+      telemetryPath: telemetry(utcDay(NOW), 1, 1),
+    })
+    const two = (value: number): string => String(value).padStart(2, '0')
+    const local = new Date(epoch)
+    const stamp = local.getFullYear() + '/' + two(local.getMonth() + 1) + '/' + two(local.getDate())
+      + ' ' + two(local.getHours()) + ':' + two(local.getMinutes()) + ':' + two(local.getSeconds())
+    const section = overview.injection?.sections[0]
+    expect(overview.injection?.project).toBe('a')
+    expect(section?.request).toBe('reopen Chroma')
+    expect(section?.prompt).toBe('Summary #812')
+    expect(section?.at).toBe(epoch)
+    expect(section?.date).toBe(stamp)
+    expect(section?.fields.map((field) => field.label)).toEqual([
+      'Investigated', 'Learned', 'Completed', 'Next Steps', 'Notes',
+    ])
+  })
+
+  it('falls back to the recent-context block when the summaries endpoint carries nothing', async () => {
+    const overview = await buildOverview({
+      baseUrl: 'http://127.0.0.1:37777',
+      now: NOW,
+      fetchImpl: fakeFetch({ ...payloads, '/api/summaries?project=a&limit=1': { items: [] } }),
+      telemetryPath: telemetry(utcDay(NOW), 1, 1),
+    })
+    expect(overview.injection).toMatchObject({ project: 'a', lines: 2 })
+  })
+
+  it('projects block fields onto the card table, dropping labels it does not know', () => {
+    const body = [
+      '**Summary (Prompt #31)**',
+      '**Request:** reopen Chroma',
+      '**Date:** 2026/11/28 23:48:01',
+      '**Notes:** watch the backend CPU',
+      '**Status:** Active - summary pending',
+      '**Learned:** the launcher pins uvx',
+      '**Observations (6):**',
+      '**Investigated:** read the launcher',
+    ].join('\n')
+    const { sections } = splitContextBlock(body)
+    expect(sections[0]?.fields.map((field) => field.label)).toEqual(['Investigated', 'Learned', 'Notes'])
+    expect(sections[0]?.date).toBe('2026/11/28 23:48:01')
   })
 
   it('reports the savings the telemetry file carries', async () => {
