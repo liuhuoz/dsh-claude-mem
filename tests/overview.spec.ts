@@ -230,6 +230,39 @@ describe('buildOverview', () => {
     expect(sections[0]?.date).toBe('2026/11/28 23:48:01')
   })
 
+  it('gives an in-progress entry its own section instead of the summary above it', () => {
+    const body = [
+      '# Recent Session Context',
+      '',
+      'Showing last 2 session(s) for **alpha**:',
+      '',
+      '---',
+      '',
+      '**Summary (Prompt #4)**',
+      '',
+      '**Request:** poll the worker',
+      '**Completed:** sampled it',
+      '**Date:** 2026/11/28 23:57:39',
+      '',
+      '---',
+      '',
+      '**In Progress**',
+      '',
+      '**Request:** reopen Chroma',
+      '**Observations (2):**',
+      '**Status:** Active - summary pending',
+      '**Date:** 2026/11/28 23:51:07',
+    ].join('\n')
+    const { sections } = splitContextBlock(body)
+    expect(sections.map((section) => section.prompt)).toEqual(['Prompt #4', 'In Progress'])
+    expect(sections[0]?.request).toBe('poll the worker')
+    expect(sections[0]?.fields.map((field) => field.label)).toEqual(['Completed'])
+    expect(sections[0]?.date).toBe('2026/11/28 23:57:39')
+    expect(sections[1]?.request).toBe('reopen Chroma')
+    expect(sections[1]?.fields).toEqual([])
+    expect(sections[1]?.date).toBe('2026/11/28 23:51:07')
+  })
+
   it('reports the savings the telemetry file carries', async () => {
     const fresh = await buildOverview({
       baseUrl: 'http://127.0.0.1:37777',

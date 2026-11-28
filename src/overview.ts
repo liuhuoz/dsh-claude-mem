@@ -100,8 +100,12 @@ function summaryStamp(epoch: number): string {
  * line, which describe the block instead of carrying memory; both are dropped,
  * so the text starts at the first `**Summary (Prompt #N)**` heading, and each
  * summary is split out for the sessions tab's per-entry rows.
+ *
+ * A session whose summary has not landed yet arrives as a bare `**In Progress**`
+ * entry instead. It is a section of its own, so its request, observations and
+ * status never land inside the summary above it.
  * @param body - the block text, ANSI already stripped.
- * @returns the memory text and one entry per summary it carries.
+ * @returns the memory text and one entry per section it carries.
  */
 export function splitContextBlock(body: string): { text: string; sections: InjectionSection[] } {
   const lines = body.split('\n')
@@ -114,10 +118,10 @@ export function splitContextBlock(body: string): { text: string; sections: Injec
   }
   const text = lines.slice(start).join('\n').trim()
   const sections: InjectionSection[] = []
-  let prompt: string | undefined
+  let label: string | undefined
   let held: string[] = []
   const flush = (): void => {
-    if (prompt === undefined) return
+    if (label === undefined) return
     const fields: { label: string; value: string }[] = []
     for (const line of held) {
       const trimmed = line.trim()
@@ -140,16 +144,20 @@ export function splitContextBlock(body: string): { text: string; sections: Injec
     const request = labelled.find((field) => fieldKey(field.label) === 'request')?.value ?? ''
     const kept = orderFields(labelled)
     const parsed = stamped.length > 0 ? Date.parse(stamped.replace(/\//g, '-')) : Number.NaN
-    sections.push({ prompt: 'Prompt #' + prompt, date: stamped, at: Number.isNaN(parsed) ? 0 : parsed, request, fields: kept })
+    sections.push({ prompt: label, date: stamped, at: Number.isNaN(parsed) ? 0 : parsed, request, fields: kept })
   }
   for (const line of text.split('\n')) {
-    const match = /^\*\*Summary \(Prompt #(\d+)\)\*\*$/.exec(line.trim())
-    if (match === null) {
-      if (prompt !== undefined) held.push(line)
+    const trimmed = line.trim()
+    const summary = /^\*\*Summary \(Prompt #(\d+)\)\*\*$/.exec(trimmed)
+    // A pending session has no prompt number: claude-mem writes a bare heading
+    // for it, and only this heading (or a summary's) ends the section above.
+    const pending = summary === null && /^\*\*In Progress\*\*$/i.test(trimmed)
+    if (summary === null && !pending) {
+      if (label !== undefined) held.push(line)
       continue
     }
     flush()
-    prompt = match[1] ?? ''
+    label = summary === null ? 'In Progress' : 'Prompt #' + (summary[1] ?? '')
     held = []
   }
   flush()
