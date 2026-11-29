@@ -2,6 +2,19 @@
 
 Fork of [Bleed00/dsh-claude-mem](https://github.com/Bleed00/dsh-claude-mem), starting from upstream 0.1.5.
 
+## 1.3.2
+
+### Changed
+
+- The sessions tab's context card now comes from the worker's summaries endpoint instead of the recent-context block. The block re-rendered a summary into four fields — Investigated and Notes never reached the card — while the viewer shows all six; both now read the same rows, in the viewer's order, with the row's own `created_at` as the stamp. The block stays the fallback for a worker that predates the endpoint.
+- The request is the card's headline rather than one of its fields, so its button is gone: it repeated the title verbatim. Investigated and Notes gained the buttons they were missing, in both locales.
+- Peer ranges name the host's prerelease lines explicitly (`>=4.1.0 || >=4.2.0-alpha.1`, and the same for `schemastery`), so a 0.2.3-alpha host resolves them.
+
+### Fixed
+
+- The fallback card no longer reads a pending session into the summary above it. claude-mem marks a session whose summary has not landed with a bare `**In Progress**` heading, which is neither a summary heading nor a labelled field, so its request, observations and status became fields of the previous summary and its own timestamp was swallowed. Both headings now end a section.
+- A tool failure that carries a code but no message is recorded as a failure instead of throwing inside post-execute. The observation path read `result.error.message` directly; it now normalizes every shape the harness sends.
+
 ## 1.3.1
 
 ### Added
