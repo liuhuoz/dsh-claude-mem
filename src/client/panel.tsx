@@ -509,9 +509,9 @@ function TrendTab({ t }: { t: Translate }): JSX.Element {
   )
 }
 
-/** Localized names for the field labels claude-mem's block writes. */
-const FIELD_COPY: Readonly<Record<string, 'fieldRequest' | 'fieldCompleted' | 'fieldLearned' | 'fieldNextSteps' | 'fieldNotes'>> = {
-  request: 'fieldRequest',
+/** Localized names for the field labels the session card writes. */
+const FIELD_COPY: Readonly<Record<string, 'fieldInvestigated' | 'fieldCompleted' | 'fieldLearned' | 'fieldNextSteps' | 'fieldNotes'>> = {
+  investigated: 'fieldInvestigated',
   completed: 'fieldCompleted',
   learned: 'fieldLearned',
   'next steps': 'fieldNextSteps',
@@ -530,7 +530,8 @@ function FieldGlyph({ label }: { readonly label: string }): JSX.Element {
   return (
     <svg width={13} height={13} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={2} strokeLinecap="round" strokeLinejoin="round" aria-hidden="true" focusable="false" style={{ flex: 'none' }}>
       {key === 'completed' ? <path d="M20 6 9 17l-5-5" />
-        : key === 'learned' ? <><path d="M9 18h6" /><path d="M10 22h4" /><path d="M12 2a7 7 0 0 0-4 12.7V17h8v-2.3A7 7 0 0 0 12 2Z" /></>
+        : key === 'investigated' ? <><circle cx="11" cy="11" r="7" /><path d="m20 20-3.5-3.5" /></>
+          : key === 'learned' ? <><path d="M9 18h6" /><path d="M10 22h4" /><path d="M12 2a7 7 0 0 0-4 12.7V17h8v-2.3A7 7 0 0 0 12 2Z" /></>
           : key === 'next steps' ? <path d="M4 12h13M13 6l6 6-6 6" />
             : key === 'notes' ? <><circle cx="12" cy="12" r="9" /><path d="M12 16v-5M12 8h.01" /></>
               : <path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2Z" />}
