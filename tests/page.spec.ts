@@ -11,7 +11,7 @@ vi.mock('@deepseek-ai/dsh-client-ui-primitives', () => ({
 }))
 
 import { DEFAULT_FILE_CONTEXT_TOOLS, DEFAULT_TOOL_NAMES } from '../src/settings.js'
-import { effectiveNames, toDraft, toOperations } from '../src/client/page.js'
+import { PILL_MAX_CHARS, effectiveNames, pillLabel, removeToolName, toDraft, toOperations, toolNamesForPills } from '../src/client/page.js'
 
 /** Every field the page can write; a path outside this set is a typo. */
 const PAGE_FIELDS = new Set([
@@ -169,5 +169,31 @@ describe('effectiveNames', () => {
 
   it('normalizes a typed list to one comma-separated line', () => {
     expect(effectiveNames(' read ,  write ', DEFAULT_TOOL_NAMES)).toBe('read, write')
+  })
+})
+
+describe('tool-name pills', () => {
+  it('shows the built-in defaults while the draft is empty', () => {
+    expect(toolNamesForPills('')).toEqual([...DEFAULT_TOOL_NAMES])
+    expect(toolNamesForPills(' read , write ')).toEqual(['read', 'write'])
+  })
+
+  it('drops one name from an explicit list', () => {
+    expect(removeToolName('read, write, edit', 'write')).toBe('read, edit')
+  })
+
+  it('materializes the defaults when one of them is removed', () => {
+    const expected = DEFAULT_TOOL_NAMES.filter(name => name !== 'read').join(', ')
+    expect(removeToolName('', 'read')).toBe(expected)
+  })
+
+  it('leaves the list alone when the name is not there', () => {
+    expect(removeToolName('read, write', 'grep')).toBe('read, write')
+  })
+
+  it('shortens long names for the pill and keeps the full one for the tooltip', () => {
+    const long = 'a'.repeat(PILL_MAX_CHARS + 1)
+    expect(pillLabel(long)).toBe('a'.repeat(PILL_MAX_CHARS) + '…')
+    expect(pillLabel('agy_tool')).toBe('agy_tool')
   })
 })
