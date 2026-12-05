@@ -114,6 +114,11 @@ const layout = {
   selectCaret: { position: 'absolute', right: 8, pointerEvents: 'none', fontSize: 9, lineHeight: '10px', color: 'var(--dsw-alias-label-tertiary)' } as const,
   /** Pinned to the bottom edge of the scrollport, so a save is always in reach. */
   saveBar: { position: 'sticky', bottom: 0, zIndex: 1, display: 'flex', alignItems: 'center', justifyContent: 'flex-end', gap: 10, boxSizing: 'border-box', padding: '8px 12px', background: 'var(--dsw-alias-bg-layer-1)', border: '1px solid var(--dsw-alias-border-l2)', borderRadius: 10 } as const,
+  /** The allowlist as pills: they wrap instead of scrolling, one remove button each. */
+  pills: { display: 'flex', flexWrap: 'wrap', gap: 6, marginBottom: 2 } as const,
+  pill: { display: 'inline-flex', alignItems: 'center', gap: 4, boxSizing: 'border-box', padding: '2px 4px 2px 8px', borderRadius: 999, border: '1px solid var(--dsw-alias-border-l1)', background: 'var(--dsw-alias-bg-layer-2)', color: 'var(--dsw-alias-label-primary)', fontSize: 11.5, lineHeight: '16px' } as const,
+  pillName: { whiteSpace: 'nowrap' } as const,
+  pillRemove: { all: 'unset', cursor: 'pointer', display: 'inline-flex', alignItems: 'center', justifyContent: 'center', width: 14, height: 14, borderRadius: 999, color: 'var(--dsw-alias-label-tertiary)', fontSize: 11, lineHeight: 1 } as const,
   /** Left of the save bar: a draft is not accepted until the button is pressed. */
   saveHint: { fontSize: 12.5, lineHeight: '18px', color: 'var(--dsw-alias-label-tertiary)' } as const,
 } as const
@@ -200,8 +205,37 @@ export function toOperations(draft: Draft): SettingsPathOpView[] {
 }
 
 export function effectiveNames(value: string, fallback: readonly string[]): string {
-  const names = value.split(/[,\s]+/).map(name => name.trim()).filter(name => name.length > 0)
-  return (names.length > 0 ? names : fallback).join(', ')
+  return toolNamesForPills(value, fallback).join(', ')
+}
+
+/** Split a comma or whitespace separated name list, the same way a save does. */
+export function parseToolNames(value: string): string[] {
+  return value.split(/[,\s]+/).map(name => name.trim()).filter(name => name.length > 0)
+}
+
+/** The pills to show: the draft's names, or the built-in defaults while the draft is empty. */
+export function toolNamesForPills(value: string, fallback: readonly string[] = DEFAULT_TOOL_NAMES): string[] {
+  const names = parseToolNames(value)
+  return names.length > 0 ? names : [...fallback]
+}
+
+/**
+ * Drop one name and return the draft text a save would store.
+ *
+ * Removing a default while the draft is empty materializes the rest of the
+ * defaults, because an empty draft means use the built-in list rather than
+ * observe nothing.
+ */
+export function removeToolName(value: string, name: string, fallback: readonly string[] = DEFAULT_TOOL_NAMES): string {
+  return toolNamesForPills(value, fallback).filter(candidate => candidate !== name).join(', ')
+}
+
+/** Longest name a pill shows before it is shortened for the tooltip. */
+export const PILL_MAX_CHARS = 16
+
+/** A pill shows a shortened name; the full one stays in the tooltip. */
+export function pillLabel(name: string): string {
+  return name.length > PILL_MAX_CHARS ? name.slice(0, PILL_MAX_CHARS) + '…' : name
 }
 
 function healthText(t: Translate, probe: Extract<Probe, { kind: 'done' | 'warning' }>): string {
@@ -247,6 +281,9 @@ export function ClaudeMemPage({ t, view, form }: ClaudeMemPageProps): JSX.Elemen
     setDraft(current => ({ ...current, [field]: value }))
     setNotice(undefined)
   }, [])
+
+  /** The allowlist pills; an empty draft falls back to the built-in list. */
+  const visibleToolNames = toolNamesForPills(draft.toolNames)
 
   const runProbe = useCallback(async () => {
     const base = draft.baseUrl.trim().length > 0 ? draft.baseUrl.trim() : DEFAULT_BASE_URL
@@ -553,6 +590,21 @@ export function ClaudeMemPage({ t, view, form }: ClaudeMemPageProps): JSX.Elemen
           <div style={layout.advancedBody}>
             <label style={layout.field}>
               <span style={layout.label}>{t('toolFilter')}</span>
+              <div style={layout.pills}>
+                {visibleToolNames.map(name => (
+                  <span key={name} style={layout.pill}>
+                    <span style={layout.pillName} title={name}>{pillLabel(name)}</span>
+                    <button
+                      type="button"
+                      style={layout.pillRemove}
+                      disabled={!writable}
+                      aria-label={t('toolFilterRemove', { name })}
+                      title={t('toolFilterRemove', { name })}
+                      onClick={() => update('toolNames', removeToolName(draft.toolNames, name))}
+                    >×</button>
+                  </span>
+                ))}
+              </div>
               <Input
                 value={draft.toolNames}
                 disabled={!writable}
