@@ -258,6 +258,33 @@ function dotState(probe: Probe): 'done' | 'warning' | 'ongoing' | 'error' | 'idl
   return 'idle'
 }
 
+/** One allowlist as removable pills; the full name stays in the tooltip. */
+function NamePills(props: {
+  readonly names: readonly string[]
+  readonly t: Translate
+  readonly removable: boolean
+  readonly onRemove: (name: string) => void
+}): JSX.Element {
+  const { names, t, removable, onRemove } = props
+  return (
+    <div style={layout.pills}>
+      {names.map(name => (
+        <span key={name} style={layout.pill}>
+          <span style={layout.pillName} title={name}>{pillLabel(name)}</span>
+          <button
+            type="button"
+            style={layout.pillRemove}
+            disabled={!removable}
+            aria-label={t('nameRemove', { name })}
+            title={t('nameRemove', { name })}
+            onClick={() => onRemove(name)}
+          >×</button>
+        </span>
+      ))}
+    </div>
+  )
+}
+
 /** Render the configuration page, or its one-line summary. */
 export function ClaudeMemPage({ t, view, form }: ClaudeMemPageProps): JSX.Element {
   const snapshot = form?.state
@@ -284,6 +311,7 @@ export function ClaudeMemPage({ t, view, form }: ClaudeMemPageProps): JSX.Elemen
 
   /** The allowlist pills; an empty draft falls back to the built-in list. */
   const visibleToolNames = toolNamesForPills(draft.toolNames)
+  const visibleContextTools = toolNamesForPills(draft.fileContextTools, DEFAULT_FILE_CONTEXT_TOOLS)
 
   const runProbe = useCallback(async () => {
     const base = draft.baseUrl.trim().length > 0 ? draft.baseUrl.trim() : DEFAULT_BASE_URL
@@ -590,28 +618,19 @@ export function ClaudeMemPage({ t, view, form }: ClaudeMemPageProps): JSX.Elemen
           <div style={layout.advancedBody}>
             <label style={layout.field}>
               <span style={layout.label}>{t('toolFilter')}</span>
-              <div style={layout.pills}>
-                {visibleToolNames.map(name => (
-                  <span key={name} style={layout.pill}>
-                    <span style={layout.pillName} title={name}>{pillLabel(name)}</span>
-                    <button
-                      type="button"
-                      style={layout.pillRemove}
-                      disabled={!writable}
-                      aria-label={t('toolFilterRemove', { name })}
-                      title={t('toolFilterRemove', { name })}
-                      onClick={() => update('toolNames', removeToolName(draft.toolNames, name))}
-                    >×</button>
-                  </span>
-                ))}
-              </div>
               <Input
                 value={draft.toolNames}
                 disabled={!writable}
                 onChange={event => update('toolNames', event.target.value)}
               />
               <span style={layout.hint}>{t('toolFilterHint', { names: DEFAULT_TOOL_NAMES.join(', ') })}</span>
-              <div style={layout.hint}>{t('effectiveList', { names: effectiveNames(draft.toolNames, DEFAULT_TOOL_NAMES) })}</div>
+              <span style={layout.hint}>{t('effectiveTitle')}</span>
+              <NamePills
+                names={visibleToolNames}
+                t={t}
+                removable={writable}
+                onRemove={name => update('toolNames', removeToolName(draft.toolNames, name))}
+              />
             </label>
             <label style={layout.field}>
               <span style={layout.label}>{t('fileContextTools')}</span>
@@ -621,7 +640,13 @@ export function ClaudeMemPage({ t, view, form }: ClaudeMemPageProps): JSX.Elemen
                 onChange={event => update('fileContextTools', event.target.value)}
               />
               <span style={layout.hint}>{t('fileContextToolsHint', { names: DEFAULT_FILE_CONTEXT_TOOLS.join(', ') })}</span>
-              <div style={layout.hint}>{t('effectiveList', { names: effectiveNames(draft.fileContextTools, DEFAULT_FILE_CONTEXT_TOOLS) })}</div>
+              <span style={layout.hint}>{t('effectiveTitle')}</span>
+              <NamePills
+                names={visibleContextTools}
+                t={t}
+                removable={writable}
+                onRemove={name => update('fileContextTools', removeToolName(draft.fileContextTools, name, DEFAULT_FILE_CONTEXT_TOOLS))}
+              />
             </label>
           </div>
         ) : null}
