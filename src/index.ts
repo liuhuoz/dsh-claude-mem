@@ -87,6 +87,12 @@ export const Config = Schema.object({
   }).default({ names: [...DEFAULT_TOOL_NAMES] }).volatile(),
   hookPath: Schema.string().default('').volatile(),
   workState: Schema.boolean().default(true).volatile(),
+  /**
+   * Put the approved My Rules into the session-start block. Off until the user
+   * opts in: DSH does not follow claude-mem's `@` import, so this switch is the
+   * only thing that makes the file part of the conversation at all.
+   */
+  injectRules: Schema.boolean().default(false).volatile(),
   fileContext: Schema.boolean().default(false).volatile(),
   fileContextGate: Schema.boolean().default(false).volatile(),
   subagents: Schema.boolean().default(true).volatile(),

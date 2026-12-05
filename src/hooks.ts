@@ -21,6 +21,7 @@ import { statSync } from 'node:fs'
 import { basename, resolve } from 'node:path'
 import type { WorkerClient } from './worker.js'
 import { DSH_PLATFORM, type LiveSettings } from './settings.js'
+import { readMyRules } from './rules.js'
 import { isRetryableWrite, type MemObservationIngest } from './types.js'
 import { OPEN_MODE, type MemoryMode } from './memory-mode.js'
 
@@ -544,8 +545,14 @@ export async function injectSessionContext(
     // The session row is created by recordPrompt() carrying the real prompt
     // text, so no placeholder "[media prompt]" row is written here.
     const text = await worker.context({ projects: project, ...readPlatform(settings) })
-    if (text.length === 0) return
-    const message = memoryMessage(text)
+    // Rules lead: they are standing constraints, and the timeline behind them is
+    // long enough that a trailing block would read as an afterthought. The file
+    // stays absent until a rule is approved, so an enabled switch costs nothing
+    // while there is nothing to load.
+    const rules = settings.injectRules ? readMyRules() : undefined
+    const block = rules === undefined ? text : text.length === 0 ? rules : `${rules}\n\n${text}`
+    if (block.length === 0) return
+    const message = memoryMessage(block)
     agent.inject(message)
     rememberInjection(pending, sessionId, message.id)
   } catch {

@@ -33,6 +33,7 @@ export interface Draft {
   ingest: boolean
   summarize: boolean
   workState: boolean
+  injectRules: boolean
   autoStartWorker: boolean
   fileContext: boolean
   fileContextGate: boolean
@@ -152,6 +153,7 @@ export function toDraft(value: Record<string, unknown> | undefined): Draft {
     ingest: source.ingest === true,
     summarize: source.summarize === true,
     workState: source.workState !== false,
+    injectRules: source.injectRules === true,
     autoStartWorker: source.autoStartWorker !== false,
     fileContext: source.fileContext === true,
     fileContextGate: source.fileContextGate === true,
@@ -182,6 +184,7 @@ export function toOperations(draft: Draft): SettingsPathOpView[] {
     { op: 'set', path: ['ingest'], value: draft.ingest },
     { op: 'set', path: ['summarize'], value: draft.summarize },
     { op: 'set', path: ['workState'], value: draft.workState },
+    { op: 'set', path: ['injectRules'], value: draft.injectRules },
     { op: 'set', path: ['autoStartWorker'], value: draft.autoStartWorker },
     names.length === 0 ? { op: 'unset', path: ['toolFilter'] } : { op: 'set', path: ['toolFilter', 'names'], value: names },
     { op: 'set', path: ['fileContext'], value: draft.fileContext },
@@ -411,6 +414,18 @@ export function ClaudeMemPage({ t, view, form }: ClaudeMemPageProps): JSX.Elemen
             disabled={!writable}
             label={t('workState')}
             onChange={next => update('workState', next)}
+          />
+        </div>
+        <div style={layout.toggle}>
+          <div style={layout.toggleText}>
+            <span style={layout.toggleTitle}>{t('injectRules')}</span>
+            <span style={layout.hint}>{t('injectRulesHint')}</span>
+          </div>
+          <Switch
+            checked={draft.injectRules}
+            disabled={!writable}
+            label={t('injectRules')}
+            onChange={next => update('injectRules', next)}
           />
         </div>
         <div style={layout.toggle}>

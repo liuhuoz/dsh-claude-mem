@@ -20,6 +20,7 @@ const PAGE_FIELDS = new Set([
   'ingest',
   'summarize',
   'workState',
+  'injectRules',
   'autoStartWorker',
   'toolFilter',
   'fileContext',
@@ -45,6 +46,7 @@ describe('toDraft', () => {
     expect(draft.ingest).toBe(false)
     expect(draft.summarize).toBe(false)
     expect(draft.workState).toBe(true)
+    expect(draft.injectRules).toBe(false)
     expect(draft.autoStartWorker).toBe(true)
     expect(draft.subagents).toBe(true)
     expect(draft.smart).toBe(true)
