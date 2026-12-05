@@ -22,6 +22,7 @@ function settings(overrides: Partial<LiveSettings> = {}): LiveSettings {
     summarize: true,
     autoStartWorker: false,
     workState: true,
+    injectRules: false,
     fileContext: false,
     fileContextGate: false,
     fileContextTools: [],

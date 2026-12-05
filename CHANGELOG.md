@@ -2,6 +2,17 @@
 
 Fork of [Bleed00/dsh-claude-mem](https://github.com/Bleed00/dsh-claude-mem), starting from upstream 0.1.5.
 
+## 1.4.0
+
+### Added
+
+- A My Rules switch in the advanced settings, off by default: when it is on, the rules approved on claude-mem's My Rules page are read from `MY-RULES.md` and prepended to each session's initial memory block. DSH does not interpret the `@` import Claude Code uses for that file, so the plugin reads the same generated artifact instead of re-rendering the rules, which keeps both harnesses on exactly the same words.
+
+### Changed
+
+- The observed-tool allowlist and the file-context tool list are pills instead of one comma-separated line: every entry has a remove button, a name longer than 16 characters is shortened for the pill and kept whole in the tooltip, and the comma field stays as the add entry. An empty field still means the built-in default list.
+- The panel's GitHub link carries a star.
+
 ## 1.3.2
 
 ### Changed

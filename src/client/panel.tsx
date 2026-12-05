@@ -729,7 +729,7 @@ export function ClaudeMemTabs({ t, form }: { t: Translate; form?: ConfigPageForm
           ))}
           <span style={styles.links}>
             <a style={styles.link} onClick={() => window.open('http://127.0.0.1:' + (viewerPort ?? 37777), '_blank', 'noopener')}>{t('openViewer')}</a>
-            <a style={styles.link} onClick={() => window.open('https://github.com/liuhuoz/dsh-claude-mem', '_blank', 'noopener')}>GitHub</a>
+            <a style={styles.link} onClick={() => window.open('https://github.com/liuhuoz/dsh-claude-mem', '_blank', 'noopener')}>⭐ GitHub</a>
           </span>
         </div>
       </nav>

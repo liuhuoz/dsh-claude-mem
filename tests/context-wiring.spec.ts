@@ -18,6 +18,7 @@ function settings(): LiveSettings {
     summarize: true,
     autoStartWorker: false,
     workState: true,
+    injectRules: false,
     fileContext: false,
     fileContextGate: false,
     fileContextTools: [],
@@ -41,7 +42,7 @@ interface Harness {
 }
 
 /** Register the real hooks against a stand-in context, so the wiring is what runs. */
-function harness(): Harness {
+function harness(overrides: Partial<LiveSettings> = {}): Harness {
   const handlers: Record<string, ((...args: unknown[]) => unknown)[]> = {}
   const debug = vi.fn()
   const ctx = {
@@ -53,7 +54,7 @@ function harness(): Harness {
   } as unknown as Parameters<typeof applyMemoryHooks>[0]
   const context = vi.fn(async () => BLOCK)
   const worker = { context } as unknown as Parameters<typeof applyMemoryHooks>[1]
-  applyMemoryHooks(ctx, worker, settings)
+  applyMemoryHooks(ctx, worker, () => ({ ...settings(), ...overrides }))
   return {
     inject: vi.fn(),
     context,
@@ -98,6 +99,54 @@ describe('injection wiring', () => {
     await tick()
 
     expect(inject).toHaveBeenCalledTimes(2)
+  })
+  /** Point the rules reader at a temp data directory for one test. */
+  function withRulesFile(content: string | undefined): { restore: () => void } {
+    const root = mkdtempSync(join(tmpdir(), 'dsh-rules-'))
+    const previous = process.env.CLAUDE_MEM_DATA_DIR
+    if (content !== undefined) writeFileSync(join(root, 'MY-RULES.md'), content)
+    process.env.CLAUDE_MEM_DATA_DIR = root
+    return {
+      restore: () => {
+        if (previous === undefined) delete process.env.CLAUDE_MEM_DATA_DIR
+        else process.env.CLAUDE_MEM_DATA_DIR = previous
+        rmSync(root, { recursive: true, force: true })
+      },
+    }
+  }
+
+  /** The text of the first injected message. */
+  function injectedText(inject: ReturnType<typeof vi.fn>): string {
+    const message = inject.mock.calls[0]?.[0] as { content?: { text?: string }[] } | undefined
+    return message?.content?.[0]?.text ?? ''
+  }
+
+  it('puts the approved rules ahead of the block when the switch is on', async () => {
+    const scope = withRulesFile('# My Rules\n\n- When writing code: discuss first.\n\n@~/.claude-mem/RULES-AND-TOOLS.md\n')
+    try {
+      const { inject, emit } = harness({ injectRules: true })
+      emit('agent/created', { agent: fakeAgent(inject) })
+      await tick()
+      const text = injectedText(inject)
+      expect(text.startsWith('# My Rules')).toBe(true)
+      expect(text).toContain('discuss first')
+      expect(text).toContain(BLOCK)
+      expect(text).not.toContain('@~/.claude-mem/RULES-AND-TOOLS.md')
+    } finally {
+      scope.restore()
+    }
+  })
+
+  it('leaves the block alone while the switch is off', async () => {
+    const scope = withRulesFile('# My Rules\n\n- Keep replies short.\n')
+    try {
+      const { inject, emit } = harness()
+      emit('agent/created', { agent: fakeAgent(inject) })
+      await tick()
+      expect(injectedText(inject)).toBe(BLOCK)
+    } finally {
+      scope.restore()
+    }
   })
 })
 describe('read gate wiring', () => {

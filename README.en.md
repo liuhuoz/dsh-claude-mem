@@ -21,7 +21,9 @@ English · [中文](README.md)
 
 ## What's new
 
-A per-session read-only memory mode: the session keeps reading project memory and writes none of it back. Where its control appears is up to the settings page, and `/mem-readonly` switches it directly. (2026-11-26, v1.3.0)
+- **My Rules injection** (v1.4.0): a settings switch, off by default. When it is on, the rules approved on claude-mem's My Rules page are read from `MY-RULES.md` and prepended to each session's initial memory block, matching what Claude Code sees through its `@` import; DSH does not interpret `@`, so the plugin reads the same file.
+- **Allowlists as pills** (v1.4.0): the observed-tool allowlist and the file-context tool list are removable pills instead of one comma-separated line; names longer than 16 characters are shortened with the full name on hover, the comma field stays as the add entry, and an empty field still means the built-in default list.
+- **Read-only memory mode** (v1.3.0): a session still reads project memory but writes none of it back; where its control appears is up to the settings page, and `/mem-readonly` switches it directly.
 
 ## Install
 

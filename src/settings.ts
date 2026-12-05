@@ -26,6 +26,8 @@ export interface LiveSettings {
   readonly summarize: boolean
   readonly autoStartWorker: boolean
   readonly workState: boolean
+  /** Put claude-mem's approved My Rules into the session-start block. */
+  readonly injectRules: boolean
   readonly fileContext: boolean
   readonly fileContextGate: boolean
   readonly fileContextTools: readonly string[]
@@ -52,6 +54,7 @@ const DEFAULTS = {
   summarize: true,
   autoStartWorker: true,
   workState: true,
+  injectRules: false,
   fileContext: false,
   fileContextGate: false,
   subagents: true,
@@ -145,6 +148,7 @@ export function resolveSettings(raw: unknown): LiveSettings {
     summarize: readFlag(source.summarize, DEFAULTS.summarize),
     autoStartWorker: readFlag(source.autoStartWorker, DEFAULTS.autoStartWorker),
     workState: readFlag(source.workState, DEFAULTS.workState),
+    injectRules: readFlag(source.injectRules, DEFAULTS.injectRules),
     fileContext: readFlag(source.fileContext, DEFAULTS.fileContext),
     fileContextGate: readFlag(source.fileContextGate, DEFAULTS.fileContextGate),
     fileContextTools: readStringList(source.fileContextTools, DEFAULT_FILE_CONTEXT_TOOLS),
