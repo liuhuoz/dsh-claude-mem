@@ -221,6 +221,23 @@ function DialogFrame({ wide, onClose, children }: { wide?: boolean; onClose: () 
     </>
   )
 }
+
+/** Words and tints for the four evidence kinds claude-mem records. */
+const KIND_TONE: Record<string, { readonly background: string; readonly color: string }> = {
+  directive: { background: 'color-mix(in srgb, #2563eb 14%, transparent)', color: '#2563eb' },
+  correction: { background: 'color-mix(in srgb, #b45309 14%, transparent)', color: '#b45309' },
+  praise: { background: 'color-mix(in srgb, #16a34a 14%, transparent)', color: '#15803d' },
+  frustration: { background: 'color-mix(in srgb, #dc2626 14%, transparent)', color: '#dc2626' },
+}
+
+/** The localized word for one evidence kind; an unknown kind keeps its own text. */
+function kindLabel(kind: string, t: Translate): string {
+  if (kind === 'directive') return t('rulesKindDirective')
+  if (kind === 'correction') return t('rulesKindCorrection')
+  if (kind === 'praise') return t('rulesKindPraise')
+  if (kind === 'frustration') return t('rulesKindFrustration')
+  return kind
+}
 /** The detail and edit dialog one card opens. */
 function EditorDialog({ rule, inUse, projects, t, busy, onCancel, onSave }: {
   rule: RuleView
@@ -303,7 +320,7 @@ function EditorDialog({ rule, inUse, projects, t, busy, onCancel, onSave }: {
                 {rule.quotes.map((quote, index) => (
                   <div key={index} style={styles.quote}>
                     <span style={styles.quoteAt}>{quote.at}</span>
-                    {quote.kind.length > 0 ? <span style={styles.quoteKind}>{quote.kind}</span> : null}
+                    {quote.kind.length > 0 ? <span style={{ ...styles.quoteKind, ...KIND_TONE[quote.kind] }}>{kindLabel(quote.kind, t)}</span> : null}
                     <p style={styles.quoteText}>“{quote.quote}”</p>
                   </div>
                 ))}
