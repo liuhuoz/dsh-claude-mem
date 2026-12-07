@@ -10,6 +10,7 @@
  */
 
 import { useCallback, useEffect, useRef, useState } from 'react'
+import type { ReactNode } from 'react'
 import { Button, Input, Switch, Tooltip } from '@deepseek-ai/dsh-client-ui-primitives'
 import type { ConfigPageForm } from '@deepseek-ai/dsh-client-ui-plugin-manager/client'
 import { ruleStrength, type RuleView, type RulesSnapshot } from '../rules-view.js'
@@ -47,7 +48,7 @@ type Load =
   | { readonly kind: 'ready'; readonly snapshot: RulesSnapshot }
 
 const styles = {
-  root: { display: 'flex', flexDirection: 'column', gap: 10, flex: '1 1 auto', minHeight: 0 } as const,
+  root: { position: 'relative', display: 'flex', flexDirection: 'column', gap: 10, flex: '1 1 auto', minHeight: 0 } as const,
   head: { display: 'flex', alignItems: 'flex-start', justifyContent: 'space-between', gap: 16 } as const,
   title: { margin: 0, fontSize: 15, fontWeight: 600, lineHeight: '22px' } as const,
   sub: { margin: '3px 0 0', fontSize: 12, lineHeight: '18px', color: 'var(--dsw-alias-label-tertiary)' } as const,
@@ -74,9 +75,10 @@ const styles = {
   iconButton: { width: 28, height: 28, display: 'inline-flex', alignItems: 'center', justifyContent: 'center', border: 'none', background: 'transparent', color: 'var(--dsw-alias-label-tertiary)', borderRadius: 8, cursor: 'pointer', padding: 0 } as const,
   empty: { border: '1px dashed var(--dsw-alias-border-l2)', borderRadius: 10, padding: '18px 14px', textAlign: 'center', color: 'var(--dsw-alias-label-tertiary)', fontSize: 12.5 } as const,
   more: { marginTop: 8, textAlign: 'center' } as const,
-  overlay: { position: 'fixed', inset: 0, background: '#00000059', display: 'flex', alignItems: 'center', justifyContent: 'center', padding: 16, zIndex: 60 } as const,
-  dialog: { width: 'min(660px, 100vw - 32px)', maxHeight: 'min(620px, 82vh)', background: 'var(--dsw-alias-bg-layer-1)', border: '1px solid var(--dsw-alias-border-l2)', borderRadius: 12, display: 'flex', flexDirection: 'column', overflow: 'hidden' } as const,
-  wide: { width: 'min(900px, 100vw - 32px)', height: 'min(640px, 86vh)', background: 'var(--dsw-alias-bg-layer-1)', border: '1px solid var(--dsw-alias-border-l2)', borderRadius: 12, display: 'flex', flexDirection: 'column', overflow: 'hidden' } as const,
+  backdrop: { position: 'fixed', inset: 0, background: 'var(--dsw-alias-bg-mask-1)', backdropFilter: 'var(--dsw-mask-blur)', zIndex: 60 } as const,
+  positioner: { position: 'absolute', inset: 0, display: 'flex', alignItems: 'center', justifyContent: 'center', padding: 16, zIndex: 61 } as const,
+  dialog: { width: 'min(660px, 100%)', maxHeight: 'min(620px, 100%)', background: 'var(--dsw-alias-bg-layer-1)', border: '1px solid var(--dsw-alias-border-l2)', borderRadius: 12, display: 'flex', flexDirection: 'column', overflow: 'hidden' } as const,
+  wide: { width: 'min(900px, 100%)', height: 'min(640px, 100%)', background: 'var(--dsw-alias-bg-layer-1)', border: '1px solid var(--dsw-alias-border-l2)', borderRadius: 12, display: 'flex', flexDirection: 'column', overflow: 'hidden' } as const,
   dialogHead: { display: 'flex', alignItems: 'flex-start', gap: 12, padding: '14px 18px 12px', borderBottom: '1px solid var(--dsw-alias-border-l2)' } as const,
   dialogBody: { flex: 1, minHeight: 0, overflow: 'auto', padding: '14px 18px' } as const,
   dialogFoot: { display: 'flex', alignItems: 'center', justifyContent: 'flex-end', gap: 8, padding: '10px 14px', borderTop: '1px solid var(--dsw-alias-border-l2)' } as const,
@@ -183,6 +185,21 @@ function IgnoreIcon(): JSX.Element {
   )
 }
 
+/**
+ * A dialog: the mask covers the whole window (the shell's own mask token and blur),
+ * while the card is centred inside the tab, so the dimming stays global and the
+ * dialog lands where the page is. Clicking outside the card closes it.
+ */
+function DialogFrame({ wide, onClose, children }: { wide?: boolean; onClose: () => void; children: ReactNode }): JSX.Element {
+  return (
+    <>
+      <div style={styles.backdrop} onClick={onClose} />
+      <div style={styles.positioner} onClick={event => { if (event.target === event.currentTarget) onClose() }}>
+        <section style={wide === true ? styles.wide : styles.dialog} role="dialog" aria-modal="true">{children}</section>
+      </div>
+    </>
+  )
+}
 /** The detail and edit dialog one card opens. */
 function EditorDialog({ rule, inUse, projects, t, busy, onCancel, onSave }: {
   rule: RuleView
@@ -227,8 +244,7 @@ function EditorDialog({ rule, inUse, projects, t, busy, onCancel, onSave }: {
   }
 
   return (
-    <div style={styles.overlay} onClick={event => { if (event.target === event.currentTarget) onCancel() }}>
-      <section style={styles.wide} role="dialog" aria-modal="true">
+    <DialogFrame wide onClose={onCancel}>
         <div style={styles.dialogHead}>
           <div style={{ minWidth: 0 }}>
             <h3 style={{ margin: 0, fontSize: 14, fontWeight: 600 }}>{inUse ? t('rulesEditTitle') : t('rulesEditSuggestion')}</h3>
@@ -310,8 +326,7 @@ function EditorDialog({ rule, inUse, projects, t, busy, onCancel, onSave }: {
             </div>
           </div>
         </div>
-      </section>
-    </div>
+    </DialogFrame>
   )
 }
 
@@ -581,8 +596,7 @@ export function RulesTab({ t, form }: { t: Translate; form?: ConfigPageForm | un
       ) : null}
 
       {file !== undefined ? (
-        <div style={styles.overlay} onClick={event => { if (event.target === event.currentTarget) setFile(undefined) }}>
-          <section style={styles.dialog}>
+        <DialogFrame onClose={() => setFile(undefined)}>
             <div style={styles.dialogHead}>
               <div style={{ minWidth: 0 }}>
                 <h3 style={{ margin: 0, fontSize: 14, fontWeight: 600 }}>{t('rulesPreviewTitle')}</h3>
@@ -599,13 +613,11 @@ export function RulesTab({ t, form }: { t: Translate; form?: ConfigPageForm | un
               <Button size="sm" variant="outline" disabled={!file.exists} onClick={() => { void navigator.clipboard?.writeText(file.path) }}>{t('rulesCopyPath')}</Button>
               <Button size="sm" variant="outline" onClick={() => setFile(undefined)}>{t('rulesClose')}</Button>
             </div>
-          </section>
-        </div>
+        </DialogFrame>
       ) : null}
 
       {dismissedOpen ? (
-        <div style={styles.overlay} onClick={event => { if (event.target === event.currentTarget) setDismissedOpen(false) }}>
-          <section style={styles.dialog}>
+        <DialogFrame onClose={() => setDismissedOpen(false)}>
             <div style={styles.dialogHead}>
               <div>
                 <h3 style={{ margin: 0, fontSize: 14, fontWeight: 600 }}>{t('rulesStatDismissed')}</h3>
@@ -637,8 +649,7 @@ export function RulesTab({ t, form }: { t: Translate; form?: ConfigPageForm | un
                 </div>
               )}
             </div>
-          </section>
-        </div>
+        </DialogFrame>
       ) : null}
 
       {toast !== undefined ? (
