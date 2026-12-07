@@ -184,17 +184,17 @@ function IgnoreIcon(): JSX.Element {
 }
 
 /** The detail and edit dialog one card opens. */
-function EditorDialog({ rule, inUse, workspaces, t, busy, onCancel, onSave }: {
+function EditorDialog({ rule, inUse, projects, t, busy, onCancel, onSave }: {
   rule: RuleView
   inUse: boolean
-  workspaces: readonly string[]
+  projects: readonly string[]
   t: Translate
   busy: boolean
   onCancel: () => void
   onSave: (action: 'edit' | 'approve', rule: { scopeTier: string; scopeName: string; when: string; then: string }) => void
 }): JSX.Element {
   const [tier, setTier] = useState(rule.scopeTier)
-  const [project, setProject] = useState(rule.scopeTier === 'project' ? rule.scopeName : (workspaces[0] ?? ''))
+  const [project, setProject] = useState(rule.scopeTier === 'project' ? rule.scopeName : (projects[0] ?? ''))
   const [situation, setSituation] = useState(rule.scopeTier === 'situation' ? rule.scopeName : '')
   const [when, setWhen] = useState(rule.when)
   const [then, setThen] = useState(rule.then)
@@ -212,9 +212,11 @@ function EditorDialog({ rule, inUse, workspaces, t, busy, onCancel, onSave }: {
     ? t('rulesValidationThen')
     : tooLong
       ? t('rulesValidationThenLength')
-      : tier === 'situation' && situation.trim().length === 0
-        ? t('rulesValidationSituation')
-        : ''
+      : tier === 'project' && project.trim().length === 0
+        ? t('rulesValidationProject')
+        : tier === 'situation' && situation.trim().length === 0
+          ? t('rulesValidationSituation')
+          : ''
   const scopeName = tier === 'everywhere' ? '' : tier === 'project' ? project : situation.trim()
   const reads = [tier === 'project' ? project : tier === 'situation' ? (situation.trim() || '…') : '', when.trim() ? when.trim() + '：' : '', then.trim() || '…'].filter(Boolean).join(' ')
   const scopeLabel = tier === 'everywhere' ? t('rulesScopeGlobal') : tier === 'project' ? t('rulesScopeProject') : t('rulesScopeSituation')
@@ -275,7 +277,7 @@ function EditorDialog({ rule, inUse, workspaces, t, busy, onCancel, onSave }: {
                 <label style={styles.field}>
                   <span style={styles.fieldLabel}>{t('rulesProjectLabel')}</span>
                   <select style={styles.input} value={project} onChange={event => setProject(event.target.value)}>
-                    {workspaces.map(name => <option key={name} value={name}>{name}</option>)}
+                    {projects.map(name => <option key={name} value={name}>{name}</option>)}
                   </select>
                 </label>
               ) : null}
@@ -452,6 +454,12 @@ export function RulesTab({ t, form }: { t: Translate; form?: ConfigPageForm | un
   // A rule turned off is still approved: it stays in the in-use list, and only the
   // switch says whether it is on. Ignoring is the one action that moves a rule away.
   const inUse = rules.filter(rule => rule.status === 'on' || rule.status === 'off').sort(byRequests)
+  // The scopes the worker already knows come first, then every workspace it has seen, so
+  // the editor offers names that actually resolve instead of free text.
+  const projectNames = [...new Set([
+    ...load.snapshot.ruleScopes.filter(scope => scope.tier === 'project' && scope.name.length > 0).map(scope => scope.name),
+    ...workspaces,
+  ])]
   const suggested = rules.filter(rule => rule.status === 'suggested').sort(byRequests)
   const dismissed = rules.filter(rule => rule.status === 'dismissed').sort(byRequests)
 
@@ -547,7 +555,7 @@ export function RulesTab({ t, form }: { t: Translate; form?: ConfigPageForm | un
         <EditorDialog
           rule={editing}
           inUse={editing.status === 'on'}
-          workspaces={workspaces}
+          projects={projectNames}
           t={t}
           busy={busy}
           onCancel={() => setEditing(undefined)}
