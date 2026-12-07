@@ -1,15 +1,16 @@
 /**
  * The My Rules tab: what claude-mem learned, what is in use, and the file the
  * rules are written to. Cards carry the actions claude-mem's own viewer has —
- * approve a suggestion, turn a rule on or off, ignore it, or put it back.
+ * approve, turn on or off, ignore, or put back — and a card opens the detail and
+ * edit dialog.
  *
  * Everything goes through the plugin's host bridge: the renderer's origin is
  * refused by the worker, and the generated file is not readable from the page.
  * @module dsh-claude-mem/client/rules
  */
 
-import { useCallback, useEffect, useState } from 'react'
-import { ruleStrength, type RuleView, type RulesSnapshot } from '../rules-view.js'
+import { useCallback, useEffect, useRef, useState } from 'react'
+import { ruleStrength, type RuleScopeView, type RuleView, type RulesSnapshot } from '../rules-view.js'
 import type { Translate } from './messages.js'
 
 /** Host route that reads the snapshot and accepts a rule change. */
@@ -17,6 +18,9 @@ const RULES_PATH = '/api/dsh-claude-mem/rules'
 
 /** Host route that returns the generated MY-RULES.md. */
 const RULES_FILE_PATH = '/api/dsh-claude-mem/rules-file'
+
+/** Host route that returns the workspaces a rule can be scoped to. */
+const WORKSPACES_PATH = '/api/dsh-claude-mem/workspaces'
 
 /** How many cards one collapsed section shows. */
 const COLLAPSED = 3
@@ -68,12 +72,25 @@ const styles = {
   more: { marginTop: 8, textAlign: 'center' } as const,
   overlay: { position: 'fixed', inset: 0, background: '#00000059', display: 'flex', alignItems: 'center', justifyContent: 'center', padding: 16, zIndex: 60 } as const,
   dialog: { width: 'min(660px, 100vw - 32px)', maxHeight: 'min(620px, 82vh)', background: 'var(--dsw-alias-bg-layer-1)', border: '1px solid var(--dsw-alias-border-l2)', borderRadius: 12, display: 'flex', flexDirection: 'column', overflow: 'hidden' } as const,
+  wide: { width: 'min(900px, 100vw - 32px)', height: 'min(640px, 86vh)', background: 'var(--dsw-alias-bg-layer-1)', border: '1px solid var(--dsw-alias-border-l2)', borderRadius: 12, display: 'flex', flexDirection: 'column', overflow: 'hidden' } as const,
   dialogHead: { display: 'flex', alignItems: 'flex-start', gap: 12, padding: '14px 18px 12px', borderBottom: '1px solid var(--dsw-alias-border-l2)' } as const,
   dialogBody: { flex: 1, minHeight: 0, overflow: 'auto', padding: '14px 18px' } as const,
   dialogFoot: { display: 'flex', alignItems: 'center', justifyContent: 'flex-end', gap: 8, padding: '10px 14px', borderTop: '1px solid var(--dsw-alias-border-l2)' } as const,
   pre: { margin: 0, font: '12px/1.65 ui-monospace, Consolas, monospace', whiteSpace: 'pre-wrap', wordBreak: 'break-word', color: 'var(--dsw-alias-label-primary)' } as const,
   dcard: { display: 'flex', alignItems: 'flex-start', gap: 12, padding: '10px 0', borderTop: '1px solid var(--dsw-alias-border-l3)' } as const,
   toast: { position: 'fixed', left: '50%', bottom: 26, transform: 'translateX(-50%)', display: 'flex', alignItems: 'center', gap: 12, background: 'var(--dsw-alias-label-primary)', color: 'var(--dsw-alias-bg-layer-1)', fontSize: 12, padding: '8px 12px', borderRadius: 10, zIndex: 70 } as const,
+  cols: { flex: 1, minHeight: 0, display: 'grid', gridTemplateColumns: 'minmax(0, 1.85fr) minmax(300px, 1fr)' } as const,
+  pane: { minHeight: 0, overflowY: 'auto', padding: '16px 20px 22px', borderRight: '1px solid var(--dsw-alias-border-l2)' } as const,
+  editPane: { minHeight: 0, display: 'flex', flexDirection: 'column' } as const,
+  form: { flex: 1, minHeight: 0, overflowY: 'auto', padding: '14px 16px 10px', display: 'flex', flexDirection: 'column', gap: 11 } as const,
+  field: { display: 'flex', flexDirection: 'column', gap: 4 } as const,
+  fieldLabel: { fontSize: 11.5, fontWeight: 600, color: 'var(--dsw-alias-label-primary)' } as const,
+  input: { font: '12.5px/1.45 inherit', color: 'var(--dsw-alias-label-primary)', background: 'var(--dsw-alias-bg-layer-1)', border: '1px solid var(--dsw-alias-border-l2)', borderRadius: 8, padding: '7px 9px', width: '100%', boxSizing: 'border-box' } as const,
+  reads: { border: '1px solid var(--dsw-alias-border-l3)', borderRadius: 8, padding: '8px 10px', fontSize: 12, color: 'var(--dsw-alias-label-secondary)' } as const,
+  quote: { padding: '9px 0', borderTop: '1px solid var(--dsw-alias-border-l3)' } as const,
+  quoteAt: { fontSize: 11, color: 'var(--dsw-alias-label-tertiary)' } as const,
+  quoteKind: { fontSize: 10.5, padding: '0 6px', borderRadius: 999, background: 'var(--dsw-alias-interactive-bg-hover)', color: 'var(--dsw-alias-label-secondary)', marginLeft: 6 } as const,
+  quoteText: { margin: '3px 0 0', fontSize: 12.5, lineHeight: '19px' } as const,
 } as const
 
 /** Strength bars: three columns, filled per evidence level. */
@@ -112,7 +129,6 @@ function Tags({ rule, t }: { rule: RuleView; t: Translate }): JSX.Element {
   )
 }
 
-/** Small rotate-ccw glyph for "put it back". */
 function RestoreIcon(): JSX.Element {
   return (
     <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round">
@@ -122,7 +138,6 @@ function RestoreIcon(): JSX.Element {
   )
 }
 
-/** Small eye-off glyph for "ignore". */
 function IgnoreIcon(): JSX.Element {
   return (
     <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round">
@@ -134,12 +149,133 @@ function IgnoreIcon(): JSX.Element {
   )
 }
 
+/** The detail and edit dialog one card opens. */
+function EditorDialog({ rule, inUse, workspaces, t, busy, onCancel, onSave }: {
+  rule: RuleView
+  inUse: boolean
+  workspaces: readonly string[]
+  t: Translate
+  busy: boolean
+  onCancel: () => void
+  onSave: (action: 'edit' | 'approve', rule: { scopeTier: string; scopeName: string; when: string; then: string }) => void
+}): JSX.Element {
+  const [tier, setTier] = useState(rule.scopeTier)
+  const [project, setProject] = useState(rule.scopeTier === 'project' ? rule.scopeName : (workspaces[0] ?? ''))
+  const [situation, setSituation] = useState(rule.scopeTier === 'situation' ? rule.scopeName : '')
+  const [when, setWhen] = useState(rule.when)
+  const [then, setThen] = useState(rule.then)
+  const area = useRef<HTMLTextAreaElement | null>(null)
+
+  useEffect(() => {
+    const element = area.current
+    if (element === null) return
+    element.style.height = 'auto'
+    element.style.height = Math.min(element.scrollHeight, 360) + 'px'
+  }, [then])
+
+  const invalid = then.trim().length === 0
+    ? t('rulesValidationThen')
+    : tier === 'situation' && situation.trim().length === 0
+      ? t('rulesValidationSituation')
+      : ''
+  const scopeName = tier === 'everywhere' ? '' : tier === 'project' ? project : situation.trim()
+  const reads = [tier === 'project' ? project : tier === 'situation' ? (situation.trim() || '…') : '', when.trim() ? when.trim() + '：' : '', then.trim() || '…'].filter(Boolean).join(' ')
+  const scopeLabel = tier === 'everywhere' ? t('rulesScopeGlobal') : tier === 'project' ? t('rulesScopeProject') : t('rulesScopeSituation')
+
+  const submit = (action: 'edit' | 'approve'): void => {
+    if (invalid.length > 0) return
+    onSave(action, { scopeTier: tier, scopeName, when: when.trim(), then: then.trim() })
+  }
+
+  return (
+    <div style={styles.overlay} onClick={event => { if (event.target === event.currentTarget) onCancel() }}>
+      <section style={styles.wide} role="dialog" aria-modal="true">
+        <div style={styles.dialogHead}>
+          <div style={{ minWidth: 0 }}>
+            <h3 style={{ margin: 0, fontSize: 14, fontWeight: 600 }}>{inUse ? t('rulesEditTitle') : t('rulesEditSuggestion')}</h3>
+            <p style={{ margin: '4px 0 0', fontSize: 11.5, color: 'var(--dsw-alias-label-tertiary)', lineHeight: '17px' }}>{inUse ? t('rulesEditSubInUse') : t('rulesEditSubSuggestion')}</p>
+          </div>
+          <button type="button" onClick={onCancel} style={{ marginLeft: 'auto', border: 'none', background: 'transparent', cursor: 'pointer', color: 'var(--dsw-alias-label-tertiary)' }}>✕</button>
+        </div>
+        <div style={styles.cols}>
+          <div style={styles.pane}>
+            <p style={{ margin: '0 0 12px', fontSize: 14, lineHeight: '22px' }}>{rule.then}</p>
+            <div style={{ display: 'flex', flexWrap: 'wrap', gap: '6px 14px', fontSize: 11.5, color: 'var(--dsw-alias-label-tertiary)' }}>
+              <span>{t('rulesDetailScope')}: {scopeLabel}{rule.scopeName.length > 0 ? ' · ' + rule.scopeName : ''}</span>
+              {rule.when.length > 0 ? <span>{t('rulesDetailWhen')}: {rule.when}</span> : null}
+            </div>
+            <div style={{ display: 'flex', flexWrap: 'wrap', gap: '6px 14px', fontSize: 11.5, color: 'var(--dsw-alias-label-tertiary)', marginTop: 8 }}>
+              <span>{t('rulesDetailRequests')}: {rule.timesSeen}</span>
+              <span>{t('rulesDetailLast')}: {rule.latestDaysAgo === 0 ? t('rulesAgoToday') : rule.latestDaysAgo === 1 ? t('rulesAgoYesterday') : t('rulesAgoDays', { count: Math.round(rule.latestDaysAgo) })}</span>
+              <span>{t('rulesDetailSource')}: {rule.source}</span>
+            </div>
+            <h4 style={{ margin: '16px 0 6px', fontSize: 11, fontWeight: 600, letterSpacing: '.04em', textTransform: 'uppercase', color: 'var(--dsw-alias-label-secondary)' }}>{t('rulesEvidence')}</h4>
+            {rule.quotes.length === 0 ? <p style={{ fontSize: 12, color: 'var(--dsw-alias-label-tertiary)' }}>{t('rulesDetailNone')}</p> : (
+              <div>
+                {rule.quotes.map((quote, index) => (
+                  <div key={index} style={styles.quote}>
+                    <span style={styles.quoteAt}>{quote.at}</span>
+                    {quote.kind.length > 0 ? <span style={styles.quoteKind}>{quote.kind}</span> : null}
+                    <p style={styles.quoteText}>“{quote.quote}”</p>
+                  </div>
+                ))}
+              </div>
+            )}
+          </div>
+          <div style={styles.editPane}>
+            <div style={styles.form}>
+              <label style={styles.field}>
+                <span style={styles.fieldLabel}>{t('rulesScopeLabel')}</span>
+                <select style={styles.input} value={tier} onChange={event => setTier(event.target.value as RuleView['scopeTier'])}>
+                  <option value="everywhere">{t('rulesScopeEveryone')}</option>
+                  <option value="project">{t('rulesScopeProjectOption')}</option>
+                  <option value="situation">{t('rulesScopeSituationOption')}</option>
+                </select>
+              </label>
+              {tier === 'project' ? (
+                <label style={styles.field}>
+                  <span style={styles.fieldLabel}>{t('rulesProjectLabel')}</span>
+                  <select style={styles.input} value={project} onChange={event => setProject(event.target.value)}>
+                    {workspaces.map(name => <option key={name} value={name}>{name}</option>)}
+                  </select>
+                </label>
+              ) : null}
+              {tier === 'situation' ? (
+                <label style={styles.field}>
+                  <span style={styles.fieldLabel}>{t('rulesSituationLabel')}</span>
+                  <input style={styles.input} value={situation} placeholder={t('rulesSituationPlaceholder')} onChange={event => setSituation(event.target.value)} />
+                </label>
+              ) : null}
+              <label style={styles.field}>
+                <span style={styles.fieldLabel}>{t('rulesWhenLabel')}</span>
+                <input style={styles.input} value={when} placeholder={t('rulesWhenPlaceholder')} onChange={event => setWhen(event.target.value)} />
+              </label>
+              <label style={styles.field}>
+                <span style={styles.fieldLabel}>{t('rulesThenLabel')}</span>
+                <textarea ref={area} style={{ ...styles.input, resize: 'none' }} value={then} placeholder={t('rulesThenPlaceholder')} onChange={event => setThen(event.target.value)} />
+              </label>
+              <div style={styles.reads}>{t('rulesReads')}: {reads}</div>
+            </div>
+            <div style={styles.dialogFoot}>
+              <span style={{ marginRight: 'auto', fontSize: 10.5, color: 'var(--dsw-alias-label-tertiary)' }}>{invalid}</span>
+              <button type="button" onClick={onCancel}>{t('rulesCancel')}</button>
+              <button type="button" disabled={busy || invalid.length > 0} onClick={() => submit('edit')}>{t('rulesSave')}</button>
+              {inUse ? null : <button type="button" disabled={busy || invalid.length > 0} onClick={() => submit('approve')}>{t('rulesSaveApprove')}</button>}
+            </div>
+          </div>
+        </div>
+      </section>
+    </div>
+  )
+}
+
 /** One rule card with its actions. */
-function RuleCard({ rule, inUse, t, busy, onToggle, onDismiss }: {
+function RuleCard({ rule, inUse, t, busy, onOpen, onToggle, onDismiss }: {
   rule: RuleView
   inUse: boolean
   t: Translate
   busy: boolean
+  onOpen: () => void
   onToggle: (next: boolean) => void
   onDismiss: () => void
 }): JSX.Element {
@@ -147,7 +283,7 @@ function RuleCard({ rule, inUse, t, busy, onToggle, onDismiss }: {
   const strengthLabel = strength === 'strong' ? t('rulesStrengthStrong') : strength === 'steady' ? t('rulesStrengthSteady') : t('rulesStrengthLight')
   const ago = rule.latestDaysAgo === 0 ? t('rulesAgoToday') : rule.latestDaysAgo === 1 ? t('rulesAgoYesterday') : t('rulesAgoDays', { count: Math.round(rule.latestDaysAgo) })
   return (
-    <article style={styles.card}>
+    <article style={{ ...styles.card, cursor: 'pointer' }} onClick={onOpen}>
       <div style={styles.top}>
         <span style={styles.lead}>{inUse ? <Tags rule={rule} t={t} /> : <Bars level={strength} label={strengthLabel} />}</span>
         <div style={styles.body}>
@@ -162,7 +298,7 @@ function RuleCard({ rule, inUse, t, busy, onToggle, onDismiss }: {
         </div>
         <div style={styles.actions}>
           {inUse ? null : (
-            <button type="button" style={styles.iconButton} title={t('rulesIgnore')} aria-label={t('rulesIgnore')} disabled={busy} onClick={onDismiss}>
+            <button type="button" style={styles.iconButton} title={t('rulesIgnore')} aria-label={t('rulesIgnore')} disabled={busy} onClick={event => { event.stopPropagation(); onDismiss() }}>
               <IgnoreIcon />
             </button>
           )}
@@ -172,7 +308,7 @@ function RuleCard({ rule, inUse, t, busy, onToggle, onDismiss }: {
             aria-checked={inUse}
             aria-label={inUse ? t('rulesOff') : t('rulesApproved')}
             disabled={busy}
-            onClick={() => onToggle(!inUse)}
+            onClick={event => { event.stopPropagation(); onToggle(!inUse) }}
             style={{ ...styles.track, background: inUse ? 'var(--dsw-alias-text-accent)' : 'var(--dsw-alias-border-l2)' }}
           >
             <span style={{ ...styles.knob, left: inUse ? 14 : 2 }} />
@@ -183,7 +319,7 @@ function RuleCard({ rule, inUse, t, busy, onToggle, onDismiss }: {
   )
 }
 
-/** The tab: header, counters, sections, the read-only dialogs, and the toast. */
+/** The tab: header, counters, sections, the dialogs, and the toast. */
 export function RulesTab({ t }: { t: Translate }): JSX.Element {
   const [load, setLoad] = useState<Load>({ kind: 'loading' })
   const [inUseOpen, setInUseOpen] = useState(false)
@@ -192,6 +328,8 @@ export function RulesTab({ t }: { t: Translate }): JSX.Element {
   const [dismissedOpen, setDismissedOpen] = useState(false)
   const [busy, setBusy] = useState(false)
   const [toast, setToast] = useState<{ text: string; undo?: () => void } | undefined>(undefined)
+  const [editing, setEditing] = useState<RuleView | undefined>(undefined)
+  const [workspaces, setWorkspaces] = useState<readonly string[]>([])
 
   const reload = useCallback(async () => {
     setLoad({ kind: 'loading' })
@@ -209,6 +347,18 @@ export function RulesTab({ t }: { t: Translate }): JSX.Element {
   }, [])
 
   useEffect(() => { void reload() }, [reload])
+
+  useEffect(() => {
+    void (async () => {
+      try {
+        const response = await fetch(WORKSPACES_PATH, { headers: { accept: 'application/json' } })
+        const payload = await response.json() as { ok?: boolean; projects?: string[] }
+        if (payload.ok === true && Array.isArray(payload.projects)) setWorkspaces(payload.projects)
+      } catch {
+        /* the editor keeps the current scope when the list is unavailable */
+      }
+    })()
+  }, [])
 
   const apply = useCallback(async (change: Change, message: string, undo?: Change): Promise<void> => {
     setBusy(true)
@@ -278,6 +428,7 @@ export function RulesTab({ t }: { t: Translate }): JSX.Element {
                 inUse={inUseCard}
                 t={t}
                 busy={busy}
+                onOpen={() => setEditing(rule)}
                 onToggle={next => void apply(
                   { action: inUseCard ? (next ? 'turn-on' : 'turn-off') : 'approve', ruleId: rule.id },
                   inUseCard ? (next ? t('rulesOn') : t('rulesOff')) : t('rulesApproved'),
@@ -325,6 +476,22 @@ export function RulesTab({ t }: { t: Translate }): JSX.Element {
         {section('inUse', inUse, inUseOpen, setInUseOpen, t('rulesEmptyInUse'), true)}
         {section('suggest', suggested, suggestOpen, setSuggestOpen, t('rulesEmptySuggested'), false)}
       </div>
+
+      {editing !== undefined ? (
+        <EditorDialog
+          rule={editing}
+          inUse={editing.status === 'on'}
+          workspaces={workspaces}
+          t={t}
+          busy={busy}
+          onCancel={() => setEditing(undefined)}
+          onSave={(action, rule) => {
+            const message = action === 'approve' ? t('rulesApproved') : t('rulesSave')
+            void apply({ action, ruleId: editing.id, rule }, message)
+            setEditing(undefined)
+          }}
+        />
+      ) : null}
 
       {file !== undefined ? (
         <div style={styles.overlay} onClick={event => { if (event.target === event.currentTarget) setFile(undefined) }}>

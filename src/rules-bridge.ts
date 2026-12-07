@@ -3,8 +3,8 @@
  *
  * The page cannot reach the worker (its origin is refused) and cannot read the
  * generated file (it runs in the renderer), so the host process owns both: one
- * read of the worker's snapshot, one read of `MY-RULES.md`, and one write that
- * forwards a rule change to the worker.
+ * read of the worker's snapshot, one read of `MY-RULES.md`, one workspace list,
+ * and one write that forwards a rule change to the worker.
  *
  * The write happens on this loopback route, and the worker itself re-checks that
  * a change comes from the local viewer, so the bridge adds no privilege of its
@@ -24,7 +24,10 @@ export const RULES_BRIDGE_PATH = '/api/dsh-claude-mem/rules'
 /** One same-origin endpoint: read the generated MY-RULES.md. */
 export const RULES_FILE_BRIDGE_PATH = '/api/dsh-claude-mem/rules-file'
 
-/** The actions claude-mem's `/api/work-view/rules` accepts. */
+/** One same-origin endpoint: the workspaces a rule can be scoped to. */
+export const WORKSPACES_BRIDGE_PATH = '/api/dsh-claude-mem/workspaces'
+
+/** The actions claude-mem's /api/work-view/rules accepts. */
 export const RULE_ACTIONS = ['approve', 'edit', 'turn-off', 'turn-on', 'dismiss', 'add', 'replace', 'restore-suggestion'] as const
 
 /** One accepted rule action. */
@@ -37,7 +40,7 @@ export interface RuleChange {
   readonly rule?: { scopeTier: 'everywhere' | 'project' | 'situation'; scopeName: string; when: string; then: string }
 }
 
-/** How long the worker read may take before the route answers unavailable. */
+/** How long one worker read may take before the route answers unavailable. */
 const RULES_TIMEOUT_MS = 10_000
 
 type WireRequest = Parameters<WebRoute['handler']>[0]
@@ -46,6 +49,10 @@ type WireResponse = Parameters<WebRoute['handler']>[1]
 /** The host's request carries a method even though the shared route type omits it. */
 function methodOf(req: WireRequest): string {
   return (req as WireRequest & { method?: string }).method ?? 'GET'
+}
+
+function endpoint(baseUrl: string, path: string): string {
+  return baseUrl.replace(/\/+$/, '') + path
 }
 
 function writeJson(res: WireResponse, status: number, body: unknown): void {
@@ -112,12 +119,18 @@ export async function readJsonBody(req: WireRequest, limit = 64 * 1024): Promise
 
 /** Ask the worker for its overview, which carries the rules snapshot. */
 async function fetchSnapshot(baseUrl: string, signal: AbortSignal): Promise<RulesSnapshot | undefined> {
-  const response = await fetch(`${baseUrl.replace(/\/+$/, '')}/api/work-view/overview`, {
-    signal,
-    headers: { accept: 'application/json' },
-  })
+  const response = await fetch(endpoint(baseUrl, '/api/work-view/overview'), { signal, headers: { accept: 'application/json' } })
   if (!response.ok) return undefined
   return parseRulesSnapshot(await response.json())
+}
+
+/** Ask the worker for the workspaces it has recorded. */
+async function fetchWorkspaces(baseUrl: string, signal: AbortSignal): Promise<string[] | undefined> {
+  const response = await fetch(endpoint(baseUrl, '/api/projects'), { signal, headers: { accept: 'application/json' } })
+  if (!response.ok) return undefined
+  const projects = record(await response.json())?.projects
+  if (!Array.isArray(projects)) return undefined
+  return projects.filter((name): name is string => typeof name === 'string')
 }
 
 /** The generated file, as the preview dialog shows it. */
@@ -150,7 +163,7 @@ interface RuleChangeOutcome {
 }
 
 async function forwardChange(baseUrl: string, change: RuleChange, signal: AbortSignal): Promise<RuleChangeOutcome> {
-  const response = await fetch(`${baseUrl.replace(/\/+$/, '')}/api/work-view/rules`, {
+  const response = await fetch(endpoint(baseUrl, '/api/work-view/rules'), {
     method: 'POST',
     headers: { 'content-type': 'application/json', accept: 'application/json' },
     body: JSON.stringify(change),
@@ -163,16 +176,16 @@ async function forwardChange(baseUrl: string, change: RuleChange, signal: AbortS
     body = undefined
   }
   if (!response.ok) {
-    const message = record(body) !== undefined ? text(record(body)?.error) : undefined
-    return { ok: false, status: response.status, message }
+    const message = text(record(body)?.error)
+    return { ok: false, status: response.status, ...(message === undefined ? {} : { message }) }
   }
   const snapshot = parseRulesSnapshot(body)
-  const savedRuleId = record(body) !== undefined ? text(record(body)?.savedRuleId) : undefined
+  const savedRuleId = text(record(body)?.savedRuleId)
   return { ok: true, status: 200, ...(snapshot === undefined ? {} : { snapshot }), ...(savedRuleId === undefined ? {} : { savedRuleId }) }
 }
 
 /**
- * Register the three routes the My Rules tab uses.
+ * Register the routes the My Rules tab uses.
  * @param ctx - the plugin's host context.
  * @param baseUrl - resolves the worker URL at request time.
  */
@@ -187,9 +200,8 @@ export function registerRulesBridge(ctx: Context, baseUrl: () => string): void {
         }
       }
       const register = (path: string, handler: WebRoute['handler']): (() => void) => {
-        const route: WebRoute = { kind: 'exact', path, handler }
         const server = (sctx as unknown as { get(name: string): { register(route: WebRoute): () => void } }).get('webServer')
-        return server.register(route)
+        return server.register({ kind: 'exact', path, handler })
       }
       const guard = (req: WireRequest, res: WireResponse): boolean => {
         const rejection = admissionRejection(req, connection())
@@ -199,34 +211,28 @@ export function registerRulesBridge(ctx: Context, baseUrl: () => string): void {
         }
         return true
       }
+      const readWithTimeout = async (res: WireResponse, read: (signal: AbortSignal) => Promise<unknown>): Promise<void> => {
+        const controller = new AbortController()
+        const timer = setTimeout(() => controller.abort(), RULES_TIMEOUT_MS)
+        try {
+          writeJson(res, 200, await read(controller.signal))
+        } catch {
+          writeJson(res, 502, { ok: false, code: 'unreachable' })
+        } finally {
+          clearTimeout(timer)
+        }
+      }
       const stops = [
         register(RULES_BRIDGE_PATH, async (req, res) => {
           if (!guard(req, res)) return
-          if (methodOf(req) !== 'GET') {
-            writeJson(res, 405, { ok: false, code: 'method' })
+          if (methodOf(req) === 'GET') {
+            await readWithTimeout(res, async signal => {
+              const snapshot = await fetchSnapshot(baseUrl(), signal)
+              if (snapshot === undefined) throw new Error('worker')
+              return { ok: true, snapshot }
+            })
             return
           }
-          const controller = new AbortController()
-          const timer = setTimeout(() => controller.abort(), RULES_TIMEOUT_MS)
-          try {
-            const snapshot = await fetchSnapshot(baseUrl(), controller.signal)
-            if (snapshot === undefined) {
-              writeJson(res, 502, { ok: false, code: 'worker' })
-              return
-            }
-            writeJson(res, 200, { ok: true, snapshot })
-          } catch {
-            writeJson(res, 502, { ok: false, code: 'unreachable' })
-          } finally {
-            clearTimeout(timer)
-          }
-        }),
-        register(RULES_FILE_BRIDGE_PATH, async (req, res) => {
-          if (!guard(req, res)) return
-          writeJson(res, 200, await readRulesFile())
-        }),
-        register(RULES_BRIDGE_PATH, async (req, res) => {
-          if (!guard(req, res)) return
           if (methodOf(req) !== 'POST') {
             writeJson(res, 405, { ok: false, code: 'method' })
             return
@@ -236,15 +242,19 @@ export function registerRulesBridge(ctx: Context, baseUrl: () => string): void {
             writeJson(res, 400, { ok: false, code: 'invalid' })
             return
           }
-          const controller = new AbortController()
-          const timer = setTimeout(() => controller.abort(), RULES_TIMEOUT_MS)
-          try {
-            writeJson(res, 200, await forwardChange(baseUrl(), change, controller.signal))
-          } catch {
-            writeJson(res, 502, { ok: false, status: 502, code: 'unreachable' })
-          } finally {
-            clearTimeout(timer)
-          }
+          await readWithTimeout(res, signal => forwardChange(baseUrl(), change, signal))
+        }),
+        register(RULES_FILE_BRIDGE_PATH, async (req, res) => {
+          if (!guard(req, res)) return
+          writeJson(res, 200, await readRulesFile())
+        }),
+        register(WORKSPACES_BRIDGE_PATH, async (req, res) => {
+          if (!guard(req, res)) return
+          await readWithTimeout(res, async signal => {
+            const projects = await fetchWorkspaces(baseUrl(), signal)
+            if (projects === undefined) throw new Error('worker')
+            return { ok: true, projects }
+          })
         }),
       ]
       return () => {
