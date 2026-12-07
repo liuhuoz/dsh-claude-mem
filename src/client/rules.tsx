@@ -9,7 +9,7 @@
  * @module dsh-claude-mem/client/rules
  */
 
-import { useCallback, useEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react'
 import type { ReactNode } from 'react'
 import { Button, Input, Switch, Tooltip } from '@deepseek-ai/dsh-client-ui-primitives'
 import type { ConfigPageForm } from '@deepseek-ai/dsh-client-ui-plugin-manager/client'
@@ -99,8 +99,21 @@ const styles = {
   form: { flex: 1, minHeight: 0, overflowY: 'auto', padding: '14px 16px 10px', display: 'flex', flexDirection: 'column', gap: 11 } as const,
   field: { display: 'flex', flexDirection: 'column', gap: 4 } as const,
   fieldLabel: { fontSize: 11.5, fontWeight: 600, color: 'var(--dsw-alias-label-primary)' } as const,
-  input: { font: '12.5px/1.45 inherit', color: 'var(--dsw-alias-label-primary)', background: 'var(--dsw-alias-bg-layer-1)', border: '1px solid var(--dsw-alias-border-l2)', borderRadius: 8, padding: '7px 9px', width: '100%', boxSizing: 'border-box' } as const,
-  reads: { border: '1px solid var(--dsw-alias-border-l3)', borderRadius: 8, padding: '8px 10px', fontSize: 12, color: 'var(--dsw-alias-label-secondary)' } as const,
+  /** The box the Input primitive draws, so native selects and the textarea match it. */
+  fieldBox: {
+    // The family is set per control instead of here: font plugins such as dsh-fonttune
+    // treat every <textarea> as a code surface with a `!important` family, so the
+    // requirement field needs an inline `!important` of its own (see the ref effect).
+    fontSize: 14,
+    lineHeight: '22px',
+    color: 'var(--dsw-alias-label-primary)',
+    background: 'var(--dsw-alias-bg-layer-1)',
+    border: '0.5px solid var(--dsw-alias-border-l4)',
+    borderRadius: 'var(--dsw-radius-md)',
+    width: '100%',
+    boxSizing: 'border-box',
+  } as const,
+  reads: { fontSize: 12, lineHeight: '19px', color: 'var(--dsw-alias-label-secondary)' } as const,
   quote: { padding: '9px 0', borderTop: '1px solid var(--dsw-alias-border-l3)' } as const,
   quoteAt: { fontSize: 11, color: 'var(--dsw-alias-label-tertiary)' } as const,
   quoteKind: { fontSize: 10.5, padding: '0 6px', borderRadius: 999, background: 'var(--dsw-alias-interactive-bg-hover)', color: 'var(--dsw-alias-label-secondary)', marginLeft: 6 } as const,
@@ -225,6 +238,16 @@ function EditorDialog({ rule, inUse, projects, t, busy, onCancel, onSave }: {
   const [then, setThen] = useState(rule.then)
   const area = useRef<HTMLTextAreaElement | null>(null)
 
+  useLayoutEffect(() => {
+    const element = area.current
+    if (element === null) return
+    // A font plugin styles every <textarea> as a code surface with `!important`, which
+    // outranks a plain inline style. An inline `!important` wins, so the prose field
+    // keeps the same face and weight as the surrounding <Input> and <select>.
+    element.style.setProperty('font-family', 'inherit', 'important')
+    element.style.setProperty('font-weight', 'inherit', 'important')
+  }, [])
+
   useEffect(() => {
     const element = area.current
     if (element === null) return
@@ -291,7 +314,7 @@ function EditorDialog({ rule, inUse, projects, t, busy, onCancel, onSave }: {
             <div style={styles.form}>
               <label style={styles.field}>
                 <span style={styles.fieldLabel}>{t('rulesScopeLabel')}</span>
-                <select style={styles.input} value={tier} onChange={event => setTier(event.target.value as RuleView['scopeTier'])}>
+                <select style={{ ...styles.fieldBox, fontFamily: 'inherit', height: 32, padding: '0 8px' }} value={tier} onChange={event => setTier(event.target.value as RuleView['scopeTier'])}>
                   <option value="everywhere">{t('rulesScopeEveryone')}</option>
                   <option value="project">{t('rulesScopeProjectOption')}</option>
                   <option value="situation">{t('rulesScopeSituationOption')}</option>
@@ -300,7 +323,7 @@ function EditorDialog({ rule, inUse, projects, t, busy, onCancel, onSave }: {
               {tier === 'project' ? (
                 <label style={styles.field}>
                   <span style={styles.fieldLabel}>{t('rulesProjectLabel')}</span>
-                  <select style={styles.input} value={project} onChange={event => setProject(event.target.value)}>
+                  <select style={{ ...styles.fieldBox, fontFamily: 'inherit', height: 32, padding: '0 8px' }} value={project} onChange={event => setProject(event.target.value)}>
                     {projects.map(name => <option key={name} value={name}>{name}</option>)}
                   </select>
                 </label>
@@ -322,9 +345,12 @@ function EditorDialog({ rule, inUse, projects, t, busy, onCancel, onSave }: {
                     {then.trim().length}/{THEN_LIMIT}
                   </span>
                 </span>
-                <textarea ref={area} style={{ ...styles.input, resize: 'none' }} value={then} placeholder={t('rulesThenPlaceholder')} onChange={event => setThen(event.target.value)} />
+                <textarea ref={area} style={{ ...styles.fieldBox, padding: '6px 8px', resize: 'none' }} value={then} placeholder={t('rulesThenPlaceholder')} onChange={event => setThen(event.target.value)} />
               </label>
-              <div style={styles.reads}>{t('rulesReads')}: {reads}</div>
+              <div style={styles.field}>
+                <span style={styles.fieldLabel}>{t('rulesReads')}</span>
+                <span style={styles.reads}>{reads}</span>
+              </div>
             </div>
             <div style={styles.dialogFoot}>
               <span style={{ marginRight: 'auto', fontSize: 10.5, color: 'var(--dsw-alias-label-tertiary)' }}>{invalid}</span>
