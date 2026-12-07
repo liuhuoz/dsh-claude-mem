@@ -455,11 +455,18 @@ export function RulesTab({ t, form }: { t: Translate; form?: ConfigPageForm | un
   const suggested = rules.filter(rule => rule.status === 'suggested').sort(byRequests)
   const dismissed = rules.filter(rule => rule.status === 'dismissed').sort(byRequests)
 
-  const section = (key: 'inUse' | 'suggest', list: readonly RuleView[], open: boolean, setOpen: (next: boolean) => void, empty: string, inUseCard: boolean): JSX.Element => (
+  const section = (key: 'inUse' | 'suggest', list: readonly RuleView[], open: boolean, setOpen: (next: boolean) => void, empty: string, inUseCard: boolean): JSX.Element => {
+    const onCount = list.filter(rule => rule.status === 'on').length
+    const offCount = list.length - onCount
+    return (
     <>
       <h3 style={styles.sectionTitle}>
-        {key === 'inUse' ? t('rulesInUse') : t('rulesSuggestions')}
-        <span style={styles.count}>· {list.length}</span>
+        {key === 'inUse' ? t('rulesStatApproved') : t('rulesSuggestions')}
+        <span style={styles.count}>
+          {key === 'inUse'
+            ? '· ' + t('rulesCountOn', { count: onCount }) + (offCount > 0 ? ' · ' + t('rulesCountOff', { count: offCount }) : '')
+            : '· ' + list.length}
+        </span>
       </h3>
       {list.length === 0 ? (
         <div style={styles.empty}>{empty}</div>
@@ -496,7 +503,8 @@ export function RulesTab({ t, form }: { t: Translate; form?: ConfigPageForm | un
         </>
       )}
     </>
-  )
+    )
+  }
 
   return (
     <div style={styles.root}>
