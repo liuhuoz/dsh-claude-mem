@@ -739,7 +739,7 @@ export function ClaudeMemTabs({ t, form }: { t: Translate; form?: ConfigPageForm
         {tab === 'overview' ? <OverviewTab t={t} /> : null}
         {tab === 'trend' ? <TrendTab t={t} /> : null}
         {tab === 'sessions' ? <SessionsTab t={t} /> : null}
-        {tab === 'rules' ? <RulesTab t={t} /> : null}
+        {tab === 'rules' ? <RulesTab t={t} form={form} /> : null}
         {tab === 'settings' ? <ClaudeMemPage t={t} view="page" form={form} /> : null}
       </div>
     </div>

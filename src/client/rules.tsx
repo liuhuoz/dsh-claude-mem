@@ -10,7 +10,8 @@
  */
 
 import { useCallback, useEffect, useRef, useState } from 'react'
-import { ruleStrength, type RuleScopeView, type RuleView, type RulesSnapshot } from '../rules-view.js'
+import type { ConfigPageForm } from '@deepseek-ai/dsh-client-ui-plugin-manager/client'
+import { ruleStrength, type RuleView, type RulesSnapshot } from '../rules-view.js'
 import type { Translate } from './messages.js'
 
 /** Host route that reads the snapshot and accepts a rule change. */
@@ -46,7 +47,8 @@ const styles = {
   head: { display: 'flex', alignItems: 'flex-start', justifyContent: 'space-between', gap: 16 } as const,
   title: { margin: 0, fontSize: 15, fontWeight: 600, lineHeight: '22px' } as const,
   sub: { margin: '3px 0 0', fontSize: 12, lineHeight: '18px', color: 'var(--dsw-alias-label-tertiary)' } as const,
-  stats: { display: 'grid', gridTemplateColumns: 'repeat(4, minmax(0, 1fr))', gap: 9 } as const,
+  stats: { display: 'grid', gridTemplateColumns: 'repeat(5, minmax(0, 1fr))', gap: 9 } as const,
+  injectRow: { display: 'flex', alignItems: 'center', gap: 8, marginTop: 5 } as const,
   stat: { background: 'var(--dsw-alias-bg-layer-1)', border: '1px solid var(--dsw-alias-border-l2)', borderRadius: 10, padding: '9px 12px', textAlign: 'left' } as const,
   statClick: { cursor: 'pointer', font: 'inherit', color: 'inherit' } as const,
   statKey: { fontSize: 11, color: 'var(--dsw-alias-label-tertiary)' } as const,
@@ -320,7 +322,7 @@ function RuleCard({ rule, inUse, t, busy, onOpen, onToggle, onDismiss }: {
 }
 
 /** The tab: header, counters, sections, the dialogs, and the toast. */
-export function RulesTab({ t }: { t: Translate }): JSX.Element {
+export function RulesTab({ t, form }: { t: Translate; form?: ConfigPageForm | undefined }): JSX.Element {
   const [load, setLoad] = useState<Load>({ kind: 'loading' })
   const [inUseOpen, setInUseOpen] = useState(false)
   const [suggestOpen, setSuggestOpen] = useState(false)
@@ -330,6 +332,7 @@ export function RulesTab({ t }: { t: Translate }): JSX.Element {
   const [toast, setToast] = useState<{ text: string; undo?: () => void } | undefined>(undefined)
   const [editing, setEditing] = useState<RuleView | undefined>(undefined)
   const [workspaces, setWorkspaces] = useState<readonly string[]>([])
+  const injectOn = form?.state?.value?.injectRules === true
 
   const reload = useCallback(async () => {
     setLoad({ kind: 'loading' })
@@ -471,6 +474,23 @@ export function RulesTab({ t }: { t: Translate }): JSX.Element {
           <div style={styles.statKey}>{t('rulesStatDismissed')}</div>
           <div style={styles.statValue}>{dismissed.length}</div>
         </button>
+        <div style={styles.stat}>
+          <div style={styles.statKey}>{t('rulesInject')}</div>
+          <div style={styles.injectRow}>
+            <button
+              type="button"
+              role="switch"
+              aria-checked={injectOn}
+              aria-label={t('rulesInject')}
+              disabled={form === undefined}
+              onClick={() => { void form?.mutate([{ op: 'set', path: ['injectRules'], value: !injectOn }], form.state?.revision) }}
+              style={{ ...styles.track, background: injectOn ? 'var(--dsw-alias-text-accent)' : 'var(--dsw-alias-border-l2)' }}
+            >
+              <span style={{ ...styles.knob, left: injectOn ? 14 : 2 }} />
+            </button>
+            <span style={{ fontSize: 12, color: 'var(--dsw-alias-label-secondary)' }}>{injectOn ? t('on') : t('off')}</span>
+          </div>
+        </div>
       </div>
       <div style={styles.scroll}>
         {section('inUse', inUse, inUseOpen, setInUseOpen, t('rulesEmptyInUse'), true)}
