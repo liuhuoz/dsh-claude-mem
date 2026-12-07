@@ -139,6 +139,15 @@ function RestoreIcon(): JSX.Element {
   )
 }
 
+function EditIcon(): JSX.Element {
+  return (
+    <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round">
+      <path d="M12 20h9" />
+      <path d="M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4Z" />
+    </svg>
+  )
+}
+
 function CloseIcon(): JSX.Element {
   return (
     <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round">
@@ -316,6 +325,11 @@ function RuleCard({ rule, inUse, t, busy, onOpen, onToggle, onDismiss }: {
               </Button>
             </Tooltip>
           )}
+          <Tooltip label={t('rulesEdit')} side="top" portal delayMs={90}>
+            <Button size="sm" variant="ghost" aria-label={t('rulesEdit')} disabled={busy} onClick={() => onOpen()}>
+              <EditIcon />
+            </Button>
+          </Tooltip>
           <Switch checked={inUse} disabled={busy} label={inUse ? t('rulesOff') : t('rulesApproved')} onChange={next => onToggle(next)} />
         </div>
       </div>
