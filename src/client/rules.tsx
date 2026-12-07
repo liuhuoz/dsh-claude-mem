@@ -376,20 +376,27 @@ export function RulesTab({ t, form }: { t: Translate; form?: ConfigPageForm | un
   const [workspaces, setWorkspaces] = useState<readonly string[]>([])
   const injectOn = form?.state?.value?.injectRules === true
 
-  const reload = useCallback(async () => {
-    setLoad({ kind: 'loading' })
+  /**
+   * The read path, and the only one the list is allowed to trust: a mutation response
+   * can come back before the worker's read view reflects the write, which emptied the
+   * list until the tab was remounted.
+   */
+  const readSnapshot = useCallback(async (): Promise<RulesSnapshot | undefined> => {
     try {
       const response = await fetch(RULES_PATH, { headers: { accept: 'application/json' } })
       const payload = await response.json() as { ok?: boolean; snapshot?: RulesSnapshot }
-      if (!response.ok || payload.ok !== true || payload.snapshot === undefined) {
-        setLoad({ kind: 'error' })
-        return
-      }
-      setLoad({ kind: 'ready', snapshot: payload.snapshot })
+      if (!response.ok || payload.ok !== true || payload.snapshot === undefined) return undefined
+      return payload.snapshot
     } catch {
-      setLoad({ kind: 'error' })
+      return undefined
     }
   }, [])
+
+  const reload = useCallback(async () => {
+    setLoad({ kind: 'loading' })
+    const snapshot = await readSnapshot()
+    setLoad(snapshot === undefined ? { kind: 'error' } : { kind: 'ready', snapshot })
+  }, [readSnapshot])
 
   useEffect(() => { void reload() }, [reload])
 
@@ -414,9 +421,15 @@ export function RulesTab({ t, form }: { t: Translate; form?: ConfigPageForm | un
         body: JSON.stringify(change),
       })
       const payload = await response.json() as { ok?: boolean; snapshot?: RulesSnapshot; message?: string }
-      if (payload.ok === true && payload.snapshot !== undefined) {
-        setLoad({ kind: 'ready', snapshot: payload.snapshot })
-        setToast({ text: message, ...(undo === undefined ? {} : { undo: () => { void apply(undo, message) } }) })
+      if (payload.ok === true) {
+        const fresh = await readSnapshot()
+        const next = fresh ?? (payload.snapshot !== undefined && payload.snapshot.rules.length > 0 ? payload.snapshot : undefined)
+        if (next === undefined) {
+          setToast({ text: t('rulesChangeFailed') })
+        } else {
+          setLoad({ kind: 'ready', snapshot: next })
+          setToast({ text: message, ...(undo === undefined ? {} : { undo: () => { void apply(undo, message) } }) })
+        }
         window.setTimeout(() => setToast(undefined), 6000)
         return
       }
@@ -428,7 +441,7 @@ export function RulesTab({ t, form }: { t: Translate; form?: ConfigPageForm | un
     } finally {
       setBusy(false)
     }
-  }, [t])
+  }, [t, readSnapshot])
 
   const openFile = useCallback(async () => {
     try {
