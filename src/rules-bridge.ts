@@ -43,6 +43,9 @@ export interface RuleChange {
 /** How long one worker read may take before the route answers unavailable. */
 const RULES_TIMEOUT_MS = 10_000
 
+/** Longest requirement the worker keeps; anything longer would be silently truncated in the file. */
+const THEN_LIMIT = 200
+
 type WireRequest = Parameters<WebRoute['handler']>[0]
 type WireResponse = Parameters<WebRoute['handler']>[1]
 
@@ -92,7 +95,7 @@ export function ruleChangeOf(raw: unknown): RuleChange | undefined {
   const when = text(rule.when)
   const then = text(rule.then)
   if (when === undefined || then === undefined || then.trim().length === 0) return undefined
-  if (when.length > 300 || then.length > 600) return undefined
+  if (when.length > 300 || then.length > THEN_LIMIT) return undefined
   return {
     action: action as RuleAction,
     ...(ruleId === undefined ? {} : { ruleId }),

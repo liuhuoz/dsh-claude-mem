@@ -27,6 +27,9 @@ const WORKSPACES_PATH = '/api/dsh-claude-mem/workspaces'
 /** How many cards one collapsed section shows. */
 const COLLAPSED = 3
 
+/** How many characters of a rule's requirement the worker keeps when it renders the file. */
+const THEN_LIMIT = 200
+
 /** One change the worker accepts. */
 type Change = { action: string; ruleId?: string; rule?: { scopeTier: string; scopeName: string; when: string; then: string } }
 
@@ -204,11 +207,14 @@ function EditorDialog({ rule, inUse, workspaces, t, busy, onCancel, onSave }: {
     element.style.height = Math.min(element.scrollHeight, 360) + 'px'
   }, [then])
 
+  const tooLong = then.trim().length > THEN_LIMIT
   const invalid = then.trim().length === 0
     ? t('rulesValidationThen')
-    : tier === 'situation' && situation.trim().length === 0
-      ? t('rulesValidationSituation')
-      : ''
+    : tooLong
+      ? t('rulesValidationThenLength')
+      : tier === 'situation' && situation.trim().length === 0
+        ? t('rulesValidationSituation')
+        : ''
   const scopeName = tier === 'everywhere' ? '' : tier === 'project' ? project : situation.trim()
   const reads = [tier === 'project' ? project : tier === 'situation' ? (situation.trim() || '…') : '', when.trim() ? when.trim() + '：' : '', then.trim() || '…'].filter(Boolean).join(' ')
   const scopeLabel = tier === 'everywhere' ? t('rulesScopeGlobal') : tier === 'project' ? t('rulesScopeProject') : t('rulesScopeSituation')
@@ -284,7 +290,12 @@ function EditorDialog({ rule, inUse, workspaces, t, busy, onCancel, onSave }: {
                 <Input value={when} placeholder={t('rulesWhenPlaceholder')} onChange={event => setWhen(event.target.value)} />
               </label>
               <label style={styles.field}>
-                <span style={styles.fieldLabel}>{t('rulesThenLabel')}</span>
+                <span style={styles.fieldLabel}>
+                  {t('rulesThenLabel')}
+                  <span style={{ marginLeft: 8, fontWeight: 400, color: tooLong ? '#b45309' : 'var(--dsw-alias-label-tertiary)' }}>
+                    {then.trim().length}/{THEN_LIMIT}
+                  </span>
+                </span>
                 <textarea ref={area} style={{ ...styles.input, resize: 'none' }} value={then} placeholder={t('rulesThenPlaceholder')} onChange={event => setThen(event.target.value)} />
               </label>
               <div style={styles.reads}>{t('rulesReads')}: {reads}</div>
