@@ -94,15 +94,27 @@ const styles = {
   quoteText: { margin: '3px 0 0', fontSize: 12.5, lineHeight: '19px' } as const,
 } as const
 
-/** Strength bars: three columns, filled per evidence level. */
+/**
+ * The evidence-strength glyph, drawn the way claude-mem draws it: three rounded
+ * columns, one to three of them filled, the rest on the idle border. The fill is
+ * `currentColor` so the card's own text colour carries it instead of a token that
+ * may blend into the surface.
+ */
 function Bars({ level, label }: { level: 'strong' | 'steady' | 'light'; label: string }): JSX.Element {
   const filled = level === 'strong' ? 3 : level === 'steady' ? 2 : 1
-  const color = 'var(--dsw-alias-text-accent)'
-  const muted = 'var(--dsw-alias-border-l2)'
   return (
-    <span title={label} aria-label={label} style={{ display: 'inline-flex', alignItems: 'flex-end', gap: 2, height: 12 }}>
-      {[5, 8, 11].map((height, index) => (
-        <i key={height} style={{ display: 'block', width: 3, height, borderRadius: 1, background: index < filled ? color : muted }} />
+    <span role="img" title={label} aria-label={label} style={{ display: 'inline-flex', alignItems: 'flex-end', gap: 2, height: 12 }}>
+      {[6, 8, 10].map((height, index) => (
+        <i
+          key={height}
+          style={{
+            display: 'block',
+            width: 4,
+            height,
+            borderRadius: 999,
+            background: index < filled ? 'currentColor' : 'var(--dsw-alias-border-l2)',
+          }}
+        />
       ))}
     </span>
   )
