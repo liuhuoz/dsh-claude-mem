@@ -10,6 +10,7 @@
  */
 
 import { useCallback, useEffect, useRef, useState } from 'react'
+import { Button, Input, Switch, Tooltip } from '@deepseek-ai/dsh-client-ui-primitives'
 import type { ConfigPageForm } from '@deepseek-ai/dsh-client-ui-plugin-manager/client'
 import { ruleStrength, type RuleView, type RulesSnapshot } from '../rules-view.js'
 import type { Translate } from './messages.js'
@@ -68,8 +69,6 @@ const styles = {
   requests: { fontSize: 12, fontWeight: 600, color: 'var(--dsw-alias-text-accent)' } as const,
   actions: { flex: 'none', display: 'flex', alignItems: 'center', justifyContent: 'flex-end', gap: 8, minWidth: 100 } as const,
   iconButton: { width: 28, height: 28, display: 'inline-flex', alignItems: 'center', justifyContent: 'center', border: 'none', background: 'transparent', color: 'var(--dsw-alias-label-tertiary)', borderRadius: 8, cursor: 'pointer', padding: 0 } as const,
-  track: { position: 'relative', width: 28, height: 16, borderRadius: 999, border: 'none', padding: 0, cursor: 'pointer', flex: 'none' } as const,
-  knob: { position: 'absolute', top: 2, width: 12, height: 12, borderRadius: '50%', background: '#fff', boxShadow: '0 1px 2px #0003', transition: 'left .15s' } as const,
   empty: { border: '1px dashed var(--dsw-alias-border-l2)', borderRadius: 10, padding: '18px 14px', textAlign: 'center', color: 'var(--dsw-alias-label-tertiary)', fontSize: 12.5 } as const,
   more: { marginTop: 8, textAlign: 'center' } as const,
   overlay: { position: 'fixed', inset: 0, background: '#00000059', display: 'flex', alignItems: 'center', justifyContent: 'center', padding: 16, zIndex: 60 } as const,
@@ -140,6 +139,15 @@ function RestoreIcon(): JSX.Element {
   )
 }
 
+function CloseIcon(): JSX.Element {
+  return (
+    <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round">
+      <path d="M18 6 6 18" />
+      <path d="m6 6 12 12" />
+    </svg>
+  )
+}
+
 function IgnoreIcon(): JSX.Element {
   return (
     <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round">
@@ -197,7 +205,9 @@ function EditorDialog({ rule, inUse, workspaces, t, busy, onCancel, onSave }: {
             <h3 style={{ margin: 0, fontSize: 14, fontWeight: 600 }}>{inUse ? t('rulesEditTitle') : t('rulesEditSuggestion')}</h3>
             <p style={{ margin: '4px 0 0', fontSize: 11.5, color: 'var(--dsw-alias-label-tertiary)', lineHeight: '17px' }}>{inUse ? t('rulesEditSubInUse') : t('rulesEditSubSuggestion')}</p>
           </div>
-          <button type="button" onClick={onCancel} style={{ marginLeft: 'auto', border: 'none', background: 'transparent', cursor: 'pointer', color: 'var(--dsw-alias-label-tertiary)' }}>✕</button>
+          <div style={{ marginLeft: 'auto' }}>
+            <Button size="sm" variant="ghost" aria-label={t('rulesCancel')} onClick={onCancel}><CloseIcon /></Button>
+          </div>
         </div>
         <div style={styles.cols}>
           <div style={styles.pane}>
@@ -245,12 +255,12 @@ function EditorDialog({ rule, inUse, workspaces, t, busy, onCancel, onSave }: {
               {tier === 'situation' ? (
                 <label style={styles.field}>
                   <span style={styles.fieldLabel}>{t('rulesSituationLabel')}</span>
-                  <input style={styles.input} value={situation} placeholder={t('rulesSituationPlaceholder')} onChange={event => setSituation(event.target.value)} />
+                  <Input value={situation} placeholder={t('rulesSituationPlaceholder')} onChange={event => setSituation(event.target.value)} />
                 </label>
               ) : null}
               <label style={styles.field}>
                 <span style={styles.fieldLabel}>{t('rulesWhenLabel')}</span>
-                <input style={styles.input} value={when} placeholder={t('rulesWhenPlaceholder')} onChange={event => setWhen(event.target.value)} />
+                <Input value={when} placeholder={t('rulesWhenPlaceholder')} onChange={event => setWhen(event.target.value)} />
               </label>
               <label style={styles.field}>
                 <span style={styles.fieldLabel}>{t('rulesThenLabel')}</span>
@@ -260,9 +270,9 @@ function EditorDialog({ rule, inUse, workspaces, t, busy, onCancel, onSave }: {
             </div>
             <div style={styles.dialogFoot}>
               <span style={{ marginRight: 'auto', fontSize: 10.5, color: 'var(--dsw-alias-label-tertiary)' }}>{invalid}</span>
-              <button type="button" onClick={onCancel}>{t('rulesCancel')}</button>
-              <button type="button" disabled={busy || invalid.length > 0} onClick={() => submit('edit')}>{t('rulesSave')}</button>
-              {inUse ? null : <button type="button" disabled={busy || invalid.length > 0} onClick={() => submit('approve')}>{t('rulesSaveApprove')}</button>}
+              <Button size="sm" variant="outline" onClick={onCancel}>{t('rulesCancel')}</Button>
+              <Button size="sm" variant="outline" disabled={busy || invalid.length > 0} onClick={() => submit('edit')}>{t('rulesSave')}</Button>
+              {inUse ? null : <Button size="sm" variant="primary" disabled={busy || invalid.length > 0} onClick={() => submit('approve')}>{t('rulesSaveApprove')}</Button>}
             </div>
           </div>
         </div>
@@ -298,23 +308,15 @@ function RuleCard({ rule, inUse, t, busy, onOpen, onToggle, onDismiss }: {
             {rule.quotes.length > 0 ? <><span>·</span><span title={rule.quotes[0]?.quote}>{rule.quotes[0]?.at}</span></> : null}
           </div>
         </div>
-        <div style={styles.actions}>
+        <div style={styles.actions} onClick={event => event.stopPropagation()}>
           {inUse ? null : (
-            <button type="button" style={styles.iconButton} title={t('rulesIgnore')} aria-label={t('rulesIgnore')} disabled={busy} onClick={event => { event.stopPropagation(); onDismiss() }}>
-              <IgnoreIcon />
-            </button>
+            <Tooltip label={t('rulesIgnore')} side="top" portal delayMs={90}>
+              <Button size="sm" variant="ghost" aria-label={t('rulesIgnore')} disabled={busy} onClick={() => onDismiss()}>
+                <IgnoreIcon />
+              </Button>
+            </Tooltip>
           )}
-          <button
-            type="button"
-            role="switch"
-            aria-checked={inUse}
-            aria-label={inUse ? t('rulesOff') : t('rulesApproved')}
-            disabled={busy}
-            onClick={event => { event.stopPropagation(); onToggle(!inUse) }}
-            style={{ ...styles.track, background: inUse ? 'var(--dsw-alias-text-accent)' : 'var(--dsw-alias-border-l2)' }}
-          >
-            <span style={{ ...styles.knob, left: inUse ? 14 : 2 }} />
-          </button>
+          <Switch checked={inUse} disabled={busy} label={inUse ? t('rulesOff') : t('rulesApproved')} onChange={next => onToggle(next)} />
         </div>
       </div>
     </article>
@@ -402,7 +404,7 @@ export function RulesTab({ t, form }: { t: Translate; form?: ConfigPageForm | un
     return (
       <div style={styles.empty}>
         <div>{t('rulesUnavailable')}</div>
-        <div style={{ marginTop: 10 }}><button type="button" onClick={() => void reload()}>{t('rulesRetry')}</button></div>
+        <div style={{ marginTop: 10 }}><Button size="sm" variant="outline" onClick={() => void reload()}>{t('rulesRetry')}</Button></div>
       </div>
     )
   }
@@ -447,7 +449,7 @@ export function RulesTab({ t, form }: { t: Translate; form?: ConfigPageForm | un
           </div>
           {list.length > COLLAPSED ? (
             <div style={styles.more}>
-              <button type="button" onClick={() => setOpen(!open)}>{open ? t('rulesCollapse') : t('rulesExpand', { count: list.length })}</button>
+              <Button size="sm" variant="outline" onClick={() => setOpen(!open)}>{open ? t('rulesCollapse') : t('rulesExpand', { count: list.length })}</Button>
             </div>
           ) : null}
         </>
@@ -477,17 +479,12 @@ export function RulesTab({ t, form }: { t: Translate; form?: ConfigPageForm | un
         <div style={styles.stat}>
           <div style={styles.statKey}>{t('rulesInject')}</div>
           <div style={styles.injectRow}>
-            <button
-              type="button"
-              role="switch"
-              aria-checked={injectOn}
-              aria-label={t('rulesInject')}
+            <Switch
+              checked={injectOn}
               disabled={form === undefined}
-              onClick={() => { void form?.mutate([{ op: 'set', path: ['injectRules'], value: !injectOn }], form.state?.revision) }}
-              style={{ ...styles.track, background: injectOn ? 'var(--dsw-alias-text-accent)' : 'var(--dsw-alias-border-l2)' }}
-            >
-              <span style={{ ...styles.knob, left: injectOn ? 14 : 2 }} />
-            </button>
+              label={t('rulesInject')}
+              onChange={next => { void form?.mutate([{ op: 'set', path: ['injectRules'], value: next }], form.state?.revision) }}
+            />
             <span style={{ fontSize: 12, color: 'var(--dsw-alias-label-secondary)' }}>{injectOn ? t('on') : t('off')}</span>
           </div>
         </div>
@@ -521,14 +518,16 @@ export function RulesTab({ t, form }: { t: Translate; form?: ConfigPageForm | un
                 <h3 style={{ margin: 0, fontSize: 14, fontWeight: 600 }}>{t('rulesPreviewTitle')}</h3>
                 <p style={{ margin: '4px 0 0', fontSize: 11.5, color: 'var(--dsw-alias-label-tertiary)', overflow: 'hidden', textOverflow: 'ellipsis' }}>{file.path}</p>
               </div>
-              <button type="button" onClick={() => setFile(undefined)} style={{ marginLeft: 'auto', border: 'none', background: 'transparent', cursor: 'pointer', color: 'var(--dsw-alias-label-tertiary)' }}>✕</button>
+              <div style={{ marginLeft: 'auto' }}>
+                <Button size="sm" variant="ghost" aria-label={t('rulesClose')} onClick={() => setFile(undefined)}><CloseIcon /></Button>
+              </div>
             </div>
             <div style={styles.dialogBody}>
               {file.exists ? <pre style={styles.pre}>{file.text}</pre> : <div style={styles.empty}>{t('rulesFileMissing')}</div>}
             </div>
             <div style={styles.dialogFoot}>
-              <button type="button" disabled={!file.exists} onClick={() => { void navigator.clipboard?.writeText(file.path) }}>{t('rulesCopyPath')}</button>
-              <button type="button" onClick={() => setFile(undefined)}>{t('rulesClose')}</button>
+              <Button size="sm" variant="outline" disabled={!file.exists} onClick={() => { void navigator.clipboard?.writeText(file.path) }}>{t('rulesCopyPath')}</Button>
+              <Button size="sm" variant="outline" onClick={() => setFile(undefined)}>{t('rulesClose')}</Button>
             </div>
           </section>
         </div>
@@ -542,7 +541,9 @@ export function RulesTab({ t, form }: { t: Translate; form?: ConfigPageForm | un
                 <h3 style={{ margin: 0, fontSize: 14, fontWeight: 600 }}>{t('rulesStatDismissed')}</h3>
                 <p style={{ margin: '4px 0 0', fontSize: 11.5, color: 'var(--dsw-alias-label-tertiary)' }}>{dismissed.length}</p>
               </div>
-              <button type="button" onClick={() => setDismissedOpen(false)} style={{ marginLeft: 'auto', border: 'none', background: 'transparent', cursor: 'pointer', color: 'var(--dsw-alias-label-tertiary)' }}>✕</button>
+              <div style={{ marginLeft: 'auto' }}>
+                <Button size="sm" variant="ghost" aria-label={t('rulesClose')} onClick={() => setDismissedOpen(false)}><CloseIcon /></Button>
+              </div>
             </div>
             <div style={styles.dialogBody}>
               {dismissed.length === 0 ? <div style={styles.empty}>{t('rulesEmptyDismissed')}</div> : (
@@ -550,16 +551,17 @@ export function RulesTab({ t, form }: { t: Translate; form?: ConfigPageForm | un
                   {dismissed.map(rule => (
                     <div key={rule.id} style={styles.dcard}>
                       <span style={{ ...styles.text, flex: 1, minWidth: 0 }}>{rule.then}</span>
-                      <button
-                        type="button"
-                        style={styles.iconButton}
-                        title={t('rulesRestore')}
-                        aria-label={t('rulesRestore')}
-                        disabled={busy}
-                        onClick={() => void apply({ action: 'restore-suggestion', ruleId: rule.id }, t('rulesRestored'))}
-                      >
-                        <RestoreIcon />
-                      </button>
+                      <Tooltip label={t('rulesRestore')} side="top" portal delayMs={90}>
+                        <Button
+                          size="sm"
+                          variant="ghost"
+                          aria-label={t('rulesRestore')}
+                          disabled={busy}
+                          onClick={() => void apply({ action: 'restore-suggestion', ruleId: rule.id }, t('rulesRestored'))}
+                        >
+                          <RestoreIcon />
+                        </Button>
+                      </Tooltip>
                     </div>
                   ))}
                 </div>
@@ -572,7 +574,7 @@ export function RulesTab({ t, form }: { t: Translate; form?: ConfigPageForm | un
       {toast !== undefined ? (
         <div style={styles.toast}>
           <span>{toast.text}</span>
-          {toast.undo !== undefined ? <button type="button" onClick={() => { toast.undo?.(); setToast(undefined) }} style={{ border: 'none', background: 'transparent', color: 'inherit', textDecoration: 'underline', cursor: 'pointer', padding: 0 }}>{t('rulesUndo')}</button> : null}
+          {toast.undo !== undefined ? <Button size="sm" variant="ghost" onClick={() => { toast.undo?.(); setToast(undefined) }}>{t('rulesUndo')}</Button> : null}
         </div>
       ) : null}
     </div>
