@@ -1,17 +1,18 @@
 /**
  * The My Rules tab: what claude-mem learned, what is in use, and the file the
- * rules are written to.
+ * rules are written to. Cards carry the actions claude-mem's own viewer has —
+ * approve a suggestion, turn a rule on or off, ignore it, or put it back.
  *
- * Everything arrives through the plugin's host bridge: the renderer's origin is
+ * Everything goes through the plugin's host bridge: the renderer's origin is
  * refused by the worker, and the generated file is not readable from the page.
  * @module dsh-claude-mem/client/rules
  */
 
 import { useCallback, useEffect, useState } from 'react'
-import { ruleStrength, type RuleScopeView, type RuleView, type RulesSnapshot } from '../rules-view.js'
+import { ruleStrength, type RuleView, type RulesSnapshot } from '../rules-view.js'
 import type { Translate } from './messages.js'
 
-/** Host route that returns the rules snapshot. */
+/** Host route that reads the snapshot and accepts a rule change. */
 const RULES_PATH = '/api/dsh-claude-mem/rules'
 
 /** Host route that returns the generated MY-RULES.md. */
@@ -19,6 +20,9 @@ const RULES_FILE_PATH = '/api/dsh-claude-mem/rules-file'
 
 /** How many cards one collapsed section shows. */
 const COLLAPSED = 3
+
+/** One change the worker accepts. */
+type Change = { action: string; ruleId?: string; rule?: { scopeTier: string; scopeName: string; when: string; then: string } }
 
 /** The file reading the preview dialog renders. */
 interface FileReading {
@@ -56,6 +60,10 @@ const styles = {
   when: { color: 'var(--dsw-alias-label-secondary)', fontSize: 12, marginTop: 2 } as const,
   meta: { display: 'flex', flexWrap: 'wrap', alignItems: 'baseline', gap: '4px 8px', marginTop: 6, fontSize: 11, color: 'var(--dsw-alias-label-tertiary)' } as const,
   requests: { fontSize: 12, fontWeight: 600, color: 'var(--dsw-alias-text-accent)' } as const,
+  actions: { flex: 'none', display: 'flex', alignItems: 'center', justifyContent: 'flex-end', gap: 8, minWidth: 100 } as const,
+  iconButton: { width: 28, height: 28, display: 'inline-flex', alignItems: 'center', justifyContent: 'center', border: 'none', background: 'transparent', color: 'var(--dsw-alias-label-tertiary)', borderRadius: 8, cursor: 'pointer', padding: 0 } as const,
+  track: { position: 'relative', width: 28, height: 16, borderRadius: 999, border: 'none', padding: 0, cursor: 'pointer', flex: 'none' } as const,
+  knob: { position: 'absolute', top: 2, width: 12, height: 12, borderRadius: '50%', background: '#fff', boxShadow: '0 1px 2px #0003', transition: 'left .15s' } as const,
   empty: { border: '1px dashed var(--dsw-alias-border-l2)', borderRadius: 10, padding: '18px 14px', textAlign: 'center', color: 'var(--dsw-alias-label-tertiary)', fontSize: 12.5 } as const,
   more: { marginTop: 8, textAlign: 'center' } as const,
   overlay: { position: 'fixed', inset: 0, background: '#00000059', display: 'flex', alignItems: 'center', justifyContent: 'center', padding: 16, zIndex: 60 } as const,
@@ -65,6 +73,7 @@ const styles = {
   dialogFoot: { display: 'flex', alignItems: 'center', justifyContent: 'flex-end', gap: 8, padding: '10px 14px', borderTop: '1px solid var(--dsw-alias-border-l2)' } as const,
   pre: { margin: 0, font: '12px/1.65 ui-monospace, Consolas, monospace', whiteSpace: 'pre-wrap', wordBreak: 'break-word', color: 'var(--dsw-alias-label-primary)' } as const,
   dcard: { display: 'flex', alignItems: 'flex-start', gap: 12, padding: '10px 0', borderTop: '1px solid var(--dsw-alias-border-l3)' } as const,
+  toast: { position: 'fixed', left: '50%', bottom: 26, transform: 'translateX(-50%)', display: 'flex', alignItems: 'center', gap: 12, background: 'var(--dsw-alias-label-primary)', color: 'var(--dsw-alias-bg-layer-1)', fontSize: 12, padding: '8px 12px', borderRadius: 10, zIndex: 70 } as const,
 } as const
 
 /** Strength bars: three columns, filled per evidence level. */
@@ -103,8 +112,37 @@ function Tags({ rule, t }: { rule: RuleView; t: Translate }): JSX.Element {
   )
 }
 
-/** One rule card. */
-function RuleCard({ rule, inUse, t }: { rule: RuleView; inUse: boolean; t: Translate }): JSX.Element {
+/** Small rotate-ccw glyph for "put it back". */
+function RestoreIcon(): JSX.Element {
+  return (
+    <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round">
+      <path d="M3 12a9 9 0 1 0 3-6.7" />
+      <path d="M3 4v5h5" />
+    </svg>
+  )
+}
+
+/** Small eye-off glyph for "ignore". */
+function IgnoreIcon(): JSX.Element {
+  return (
+    <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round">
+      <path d="M3 3l18 18" />
+      <path d="M10.6 10.6a2 2 0 0 0 2.8 2.8" />
+      <path d="M9.9 5.1A10.4 10.4 0 0 1 12 5c5 0 9 4.5 9 7 0 .9-.4 1.9-1.1 2.9" />
+      <path d="M6.6 6.6C4.4 8 3 10 3 12c0 2.5 4 7 9 7 1.6 0 3-.4 4.3-1.1" />
+    </svg>
+  )
+}
+
+/** One rule card with its actions. */
+function RuleCard({ rule, inUse, t, busy, onToggle, onDismiss }: {
+  rule: RuleView
+  inUse: boolean
+  t: Translate
+  busy: boolean
+  onToggle: (next: boolean) => void
+  onDismiss: () => void
+}): JSX.Element {
   const strength = ruleStrength(rule.timesSeen, rule.latestDaysAgo)
   const strengthLabel = strength === 'strong' ? t('rulesStrengthStrong') : strength === 'steady' ? t('rulesStrengthSteady') : t('rulesStrengthLight')
   const ago = rule.latestDaysAgo === 0 ? t('rulesAgoToday') : rule.latestDaysAgo === 1 ? t('rulesAgoYesterday') : t('rulesAgoDays', { count: Math.round(rule.latestDaysAgo) })
@@ -119,26 +157,41 @@ function RuleCard({ rule, inUse, t }: { rule: RuleView; inUse: boolean; t: Trans
             <span style={styles.requests}>{t('rulesRequests', { count: rule.timesSeen })}</span>
             <span>·</span>
             <span>{ago}</span>
-            {rule.quotes.length > 0 ? (
-              <>
-                <span>·</span>
-                <span title={rule.quotes[0]?.quote}>{rule.quotes[0]?.at}</span>
-              </>
-            ) : null}
+            {rule.quotes.length > 0 ? <><span>·</span><span title={rule.quotes[0]?.quote}>{rule.quotes[0]?.at}</span></> : null}
           </div>
+        </div>
+        <div style={styles.actions}>
+          {inUse ? null : (
+            <button type="button" style={styles.iconButton} title={t('rulesIgnore')} aria-label={t('rulesIgnore')} disabled={busy} onClick={onDismiss}>
+              <IgnoreIcon />
+            </button>
+          )}
+          <button
+            type="button"
+            role="switch"
+            aria-checked={inUse}
+            aria-label={inUse ? t('rulesOff') : t('rulesApproved')}
+            disabled={busy}
+            onClick={() => onToggle(!inUse)}
+            style={{ ...styles.track, background: inUse ? 'var(--dsw-alias-text-accent)' : 'var(--dsw-alias-border-l2)' }}
+          >
+            <span style={{ ...styles.knob, left: inUse ? 14 : 2 }} />
+          </button>
         </div>
       </div>
     </article>
   )
 }
 
-/** The tab: header, counters, the two sections, and the read-only dialogs. */
+/** The tab: header, counters, sections, the read-only dialogs, and the toast. */
 export function RulesTab({ t }: { t: Translate }): JSX.Element {
   const [load, setLoad] = useState<Load>({ kind: 'loading' })
   const [inUseOpen, setInUseOpen] = useState(false)
   const [suggestOpen, setSuggestOpen] = useState(false)
   const [file, setFile] = useState<FileReading | undefined>(undefined)
   const [dismissedOpen, setDismissedOpen] = useState(false)
+  const [busy, setBusy] = useState(false)
+  const [toast, setToast] = useState<{ text: string; undo?: () => void } | undefined>(undefined)
 
   const reload = useCallback(async () => {
     setLoad({ kind: 'loading' })
@@ -155,15 +208,37 @@ export function RulesTab({ t }: { t: Translate }): JSX.Element {
     }
   }, [])
 
-  useEffect(() => {
-    void reload()
-  }, [reload])
+  useEffect(() => { void reload() }, [reload])
+
+  const apply = useCallback(async (change: Change, message: string, undo?: Change): Promise<void> => {
+    setBusy(true)
+    try {
+      const response = await fetch(RULES_PATH, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json', accept: 'application/json' },
+        body: JSON.stringify(change),
+      })
+      const payload = await response.json() as { ok?: boolean; snapshot?: RulesSnapshot; message?: string }
+      if (payload.ok === true && payload.snapshot !== undefined) {
+        setLoad({ kind: 'ready', snapshot: payload.snapshot })
+        setToast({ text: message, ...(undo === undefined ? {} : { undo: () => { void apply(undo, message) } }) })
+        window.setTimeout(() => setToast(undefined), 6000)
+        return
+      }
+      setToast({ text: payload.message ?? t('rulesChangeFailed') })
+      window.setTimeout(() => setToast(undefined), 6000)
+    } catch {
+      setToast({ text: t('rulesChangeFailed') })
+      window.setTimeout(() => setToast(undefined), 6000)
+    } finally {
+      setBusy(false)
+    }
+  }, [t])
 
   const openFile = useCallback(async () => {
     try {
       const response = await fetch(RULES_FILE_PATH, { headers: { accept: 'application/json' } })
-      const reading = await response.json() as FileReading
-      setFile(reading)
+      setFile(await response.json() as FileReading)
     } catch {
       setFile({ path: '', exists: false, text: '', bytes: 0 })
     }
@@ -196,7 +271,25 @@ export function RulesTab({ t }: { t: Translate }): JSX.Element {
       ) : (
         <>
           <div style={styles.rules}>
-            {(open ? list : list.slice(0, COLLAPSED)).map(rule => <RuleCard key={rule.id} rule={rule} inUse={inUseCard} t={t} />)}
+            {(open ? list : list.slice(0, COLLAPSED)).map(rule => (
+              <RuleCard
+                key={rule.id}
+                rule={rule}
+                inUse={inUseCard}
+                t={t}
+                busy={busy}
+                onToggle={next => void apply(
+                  { action: inUseCard ? (next ? 'turn-on' : 'turn-off') : 'approve', ruleId: rule.id },
+                  inUseCard ? (next ? t('rulesOn') : t('rulesOff')) : t('rulesApproved'),
+                  { action: inUseCard ? (next ? 'turn-off' : 'turn-on') : 'dismiss', ruleId: rule.id },
+                )}
+                onDismiss={() => void apply(
+                  { action: 'dismiss', ruleId: rule.id },
+                  t('rulesIgnored'),
+                  { action: 'restore-suggestion', ruleId: rule.id },
+                )}
+              />
+            ))}
           </div>
           {list.length > COLLAPSED ? (
             <div style={styles.more}>
@@ -270,13 +363,29 @@ export function RulesTab({ t }: { t: Translate }): JSX.Element {
                   {dismissed.map(rule => (
                     <div key={rule.id} style={styles.dcard}>
                       <span style={{ ...styles.text, flex: 1, minWidth: 0 }}>{rule.then}</span>
-                      <button type="button" title={t('rulesRestore')} disabled>{t('rulesRestore')}</button>
+                      <button
+                        type="button"
+                        style={styles.iconButton}
+                        title={t('rulesRestore')}
+                        aria-label={t('rulesRestore')}
+                        disabled={busy}
+                        onClick={() => void apply({ action: 'restore-suggestion', ruleId: rule.id }, t('rulesRestored'))}
+                      >
+                        <RestoreIcon />
+                      </button>
                     </div>
                   ))}
                 </div>
               )}
             </div>
           </section>
+        </div>
+      ) : null}
+
+      {toast !== undefined ? (
+        <div style={styles.toast}>
+          <span>{toast.text}</span>
+          {toast.undo !== undefined ? <button type="button" onClick={() => { toast.undo?.(); setToast(undefined) }} style={{ border: 'none', background: 'transparent', color: 'inherit', textDecoration: 'underline', cursor: 'pointer', padding: 0 }}>{t('rulesUndo')}</button> : null}
         </div>
       ) : null}
     </div>
