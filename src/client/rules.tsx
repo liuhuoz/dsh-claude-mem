@@ -303,9 +303,10 @@ function EditorDialog({ rule, inUse, workspaces, t, busy, onCancel, onSave }: {
 }
 
 /** One rule card with its actions. */
-function RuleCard({ rule, inUse, t, busy, onOpen, onToggle, onDismiss }: {
+function RuleCard({ rule, inUse, enabled, t, busy, onOpen, onToggle, onDismiss }: {
   rule: RuleView
   inUse: boolean
+  enabled: boolean
   t: Translate
   busy: boolean
   onOpen: () => void
@@ -342,7 +343,7 @@ function RuleCard({ rule, inUse, t, busy, onOpen, onToggle, onDismiss }: {
               <EditIcon />
             </Button>
           </Tooltip>
-          <Switch checked={inUse} disabled={busy} label={inUse ? t('rulesOff') : t('rulesApproved')} onChange={next => onToggle(next)} />
+          <Switch checked={enabled} disabled={busy} label={enabled ? t('rulesOff') : inUse ? t('rulesOn') : t('rulesApproved')} onChange={next => onToggle(next)} />
         </div>
       </div>
     </article>
@@ -437,7 +438,9 @@ export function RulesTab({ t, form }: { t: Translate; form?: ConfigPageForm | un
 
   const rules = load.snapshot.rules
   const byRequests = (a: RuleView, b: RuleView): number => b.timesSeen - a.timesSeen || a.latestDaysAgo - b.latestDaysAgo
-  const inUse = rules.filter(rule => rule.status === 'on').sort(byRequests)
+  // A rule turned off is still approved: it stays in the in-use list, and only the
+  // switch says whether it is on. Ignoring is the one action that moves a rule away.
+  const inUse = rules.filter(rule => rule.status === 'on' || rule.status === 'off').sort(byRequests)
   const suggested = rules.filter(rule => rule.status === 'suggested').sort(byRequests)
   const dismissed = rules.filter(rule => rule.status === 'dismissed').sort(byRequests)
 
@@ -457,6 +460,7 @@ export function RulesTab({ t, form }: { t: Translate; form?: ConfigPageForm | un
                 key={rule.id}
                 rule={rule}
                 inUse={inUseCard}
+                enabled={rule.status === 'on'}
                 t={t}
                 busy={busy}
                 onOpen={() => setEditing(rule)}
