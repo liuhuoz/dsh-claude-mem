@@ -2,6 +2,16 @@
 
 Fork of [Bleed00/dsh-claude-mem](https://github.com/Bleed00/dsh-claude-mem), starting from upstream 0.1.5.
 
+## 1.4.1
+
+### Added
+
+- A quick settings card on the plugin's own row on the Plugins page: the sidebar switch, the worker address with its connection test, the worker auto-start switch, and the door to the full configuration, which opens the panel on its settings tab. The block folds and arrives folded. The values are the ones the full page edits, written through the same configuration scope, so the two surfaces cannot disagree; a changed address has to pass its test before it can be saved.
+
+### Changed
+
+- The fold mark of the advanced settings card moved to `icon.tsx`, so that card and the quick settings card draw the same chevron instead of a text arrow.
+
 ## 1.4.0
 
 ### Added
