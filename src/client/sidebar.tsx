@@ -95,7 +95,7 @@ interface PanelProps {
  * @param scope - the row's configuration scope, when the host serves one.
  * @returns a form whose state follows the scope, or undefined while unreadable.
  */
-function useConfigForm(scope: FormScope | undefined): ConfigPageForm | undefined {
+export function useConfigForm(scope: FormScope | undefined): ConfigPageForm | undefined {
   const [snapshot, setSnapshot] = useState<FormSnapshot | undefined>(() => scope?.getSnapshot())
 
   useEffect(() => {
