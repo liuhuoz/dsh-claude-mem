@@ -704,6 +704,13 @@ export function RulesTab({ t, form }: { t: Translate; form?: ConfigPageForm | un
               autoFocus
               style={{ width: 130 }}
               onChange={event => setQuery(event.target.value)}
+              onBlur={event => {
+                // An empty box carries no information, so it folds back into its icon;
+                // a box with a filter in it stays put, even without focus.
+                if (event.target.value.trim().length > 0) return
+                setQuery('')
+                setSearchOpen(false)
+              }}
               onKeyDown={event => {
                 if (event.key !== 'Escape') return
                 setQuery('')
