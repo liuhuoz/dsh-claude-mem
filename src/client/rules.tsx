@@ -63,7 +63,9 @@ const styles = {
   top: { display: 'flex', gap: 9, alignItems: 'flex-start' } as const,
   // Just wide enough for a two-character scope tag and the strength glyph; the
   // column only needed the slack while the tags sat two-up.
-  lead: { flex: 'none', width: 40, display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 4, paddingTop: 2 } as const,
+  // 2px top + 16px pill + 7px gap + 16px pill lands the two tags on the card's two
+  // text lines (19px title line, 6px gap, meta line), so they read as one column.
+  lead: { flex: 'none', width: 40, display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 7, paddingTop: 2 } as const,
   tag: { fontSize: 10.5, lineHeight: '16px', padding: '0 7px', borderRadius: 999, whiteSpace: 'nowrap' } as const,
   body: { minWidth: 0, flex: 1 } as const,
   text: { fontSize: 13, lineHeight: '19px' } as const,
@@ -163,7 +165,7 @@ function Tags({ rule, t }: { rule: RuleView; t: Translate }): JSX.Element {
     <>
       <span style={{ ...styles.tag, ...tone[rule.scopeTier] }}>{labels[rule.scopeTier]}</span>
       {rule.when.length > 0 ? (
-        <span style={{ ...styles.tag, background: 'var(--dsw-alias-interactive-bg-hover)', color: 'var(--dsw-alias-label-secondary)' }}>{t('rulesCondition')}</span>
+        <span style={{ ...styles.tag, background: 'color-mix(in srgb, #7c3aed 14%, transparent)', color: '#6d28d9' }}>{t('rulesCondition')}</span>
       ) : null}
     </>
   )
