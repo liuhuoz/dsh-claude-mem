@@ -21,6 +21,7 @@ English · [中文](README.md)
 
 ## What's new
 
+- **My Rules tab** (v1.5.0-dev, under development): the panel gains a My Rules tab for the rules claude-mem learned from past sessions — grouped into approved, suggested and ignored, with on-off switches, approve and ignore, an editor for the scope, condition and requirement, and a preview of the generated `MY-RULES.md`. The list collapses into a scrolling view by default and expands from its header. **The page is still being polished, so its behaviour and copy may change.**
 - **My Rules injection** (v1.4.0): a settings switch, off by default. When it is on, the rules approved on claude-mem's My Rules page are read from `MY-RULES.md` and prepended to each session's initial memory block, matching what Claude Code sees through its `@` import; DSH does not interpret `@`, so the plugin reads the same file.
 - **Allowlists as pills** (v1.4.0): the observed-tool allowlist and the file-context tool list are removable pills instead of one comma-separated line; names longer than 16 characters are shortened with the full name on hover, the comma field stays as the add entry, and an empty field still means the built-in default list.
 - **Read-only memory mode** (v1.3.0): a session still reads project memory but writes none of it back; where its control appears is up to the settings page, and `/mem-readonly` switches it directly.
@@ -64,6 +65,7 @@ The entry is off by default: turning on **Sidebar entry** in the settings puts a
 | Overview | Worker status, the five totals, token savings and the most recent observations. |
 | Trend | Daily stacked bars, a twelve-week heatmap, composition rings and the project ranking, filterable by type or project. |
 | Sessions | The newest context injection plus the sessions that produced summaries. |
+| My Rules | The rules claude-mem learned: approved, suggested and ignored, with on-off, approve, ignore, editing and a file preview (under development). |
 | Settings | The configuration below. |
 
 <table>
