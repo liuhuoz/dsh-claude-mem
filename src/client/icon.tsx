@@ -49,3 +49,44 @@ export function ClaudeMemIcon({ size = GLYPH_SIZE }: PanelGlyphProps): JSX.Eleme
     </svg>
   )
 }
+
+/** The chevron a collapsed section shows; the same mark My Rules uses. */
+export function ChevronDownIcon(): JSX.Element {
+  return (
+    <svg
+      viewBox="0 0 24 24"
+      width={15}
+      height={15}
+      fill="none"
+      stroke="currentColor"
+      strokeWidth={1.6}
+      strokeLinecap="round"
+      strokeLinejoin="round"
+      aria-hidden="true"
+      focusable="false"
+    >
+      <path d="m6 9 6 6 6-6" />
+    </svg>
+  )
+}
+
+/** The chevron an open section shows. */
+export function ChevronUpIcon(): JSX.Element {
+  return (
+    <svg
+      viewBox="0 0 24 24"
+      width={15}
+      height={15}
+      fill="none"
+      stroke="currentColor"
+      strokeWidth={1.6}
+      strokeLinecap="round"
+      strokeLinejoin="round"
+      aria-hidden="true"
+      focusable="false"
+    >
+      <path d="m6 15 6-6 6 6" />
+    </svg>
+  )
+}
+
