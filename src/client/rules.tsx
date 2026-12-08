@@ -58,7 +58,20 @@ const styles = {
   scroll: { flex: 1, minHeight: 0, overflowY: 'auto', paddingBottom: 24, paddingRight: 2 } as const,
   sectionTitle: { margin: '14px 0 8px', fontSize: 11.5, fontWeight: 600, letterSpacing: '.04em', textTransform: 'uppercase', color: 'var(--dsw-alias-label-secondary)' } as const,
   count: { color: 'var(--dsw-alias-label-tertiary)', fontWeight: 400, letterSpacing: 0, textTransform: 'none', marginLeft: 6, fontSize: 11 } as const,
+  sectionHead: { display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8, margin: '14px 0 8px' } as const,
   rules: { display: 'flex', flexDirection: 'column', gap: 8 } as const,
+  /** The collapsed list's tail: only the last card fades, so nothing shows below it. */
+  rulesWrap: { position: 'relative' } as const,
+  fade: {
+    position: 'absolute',
+    left: 0,
+    right: 0,
+    bottom: 0,
+    height: 64,
+    pointerEvents: 'none',
+    borderRadius: '0 0 10px 10px',
+    background: 'linear-gradient(to bottom, transparent, var(--dsw-alias-bg-layer-1))',
+  } as const,
   card: { background: 'var(--dsw-alias-bg-layer-1)', border: '1px solid var(--dsw-alias-border-l2)', borderRadius: 10, padding: '11px 12px' } as const,
   top: { display: 'flex', gap: 9, alignItems: 'flex-start' } as const,
   // Just wide enough for a two-character scope tag and the strength glyph; the
@@ -77,7 +90,7 @@ const styles = {
   actions: { flex: 'none', display: 'flex', alignItems: 'center', justifyContent: 'flex-end', gap: 8, width: 122 } as const,
   iconButton: { width: 28, height: 28, display: 'inline-flex', alignItems: 'center', justifyContent: 'center', border: 'none', background: 'transparent', color: 'var(--dsw-alias-label-tertiary)', borderRadius: 8, cursor: 'pointer', padding: 0 } as const,
   empty: { border: '1px dashed var(--dsw-alias-border-l2)', borderRadius: 10, padding: '18px 14px', textAlign: 'center', color: 'var(--dsw-alias-label-tertiary)', fontSize: 12.5 } as const,
-  more: { marginTop: 8, textAlign: 'center' } as const,
+
   backdrop: { position: 'fixed', inset: 0, background: 'var(--dsw-alias-bg-mask-1)', backdropFilter: 'var(--dsw-mask-blur)', zIndex: 60 } as const,
   positioner: { position: 'absolute', inset: 0, display: 'flex', alignItems: 'center', justifyContent: 'center', padding: 16, zIndex: 61 } as const,
   dialog: { width: 'min(660px, 100%)', maxHeight: 'min(620px, 100%)', background: 'var(--dsw-alias-bg-layer-1)', border: '1px solid var(--dsw-alias-border-l2)', borderRadius: 12, display: 'flex', flexDirection: 'column', overflow: 'hidden' } as const,
@@ -560,18 +573,25 @@ export function RulesTab({ t, form }: { t: Translate; form?: ConfigPageForm | un
     const offCount = list.length - onCount
     return (
     <>
-      <h3 style={styles.sectionTitle}>
-        {key === 'inUse' ? t('rulesStatApproved') : t('rulesSuggestions')}
-        <span style={styles.count}>
-          {key === 'inUse'
-            ? '· ' + t('rulesCountOn', { count: onCount }) + (offCount > 0 ? ' · ' + t('rulesCountOff', { count: offCount }) : '')
-            : '· ' + list.length}
-        </span>
-      </h3>
+      <div style={styles.sectionHead}>
+        <h3 style={{ ...styles.sectionTitle, margin: 0 }}>
+          {key === 'inUse' ? t('rulesStatApproved') : t('rulesSuggestions')}
+          <span style={styles.count}>
+            {key === 'inUse'
+              ? '· ' + t('rulesCountOn', { count: onCount }) + (offCount > 0 ? ' · ' + t('rulesCountOff', { count: offCount }) : '')
+              : '· ' + list.length}
+          </span>
+        </h3>
+        {list.length > COLLAPSED ? (
+          <Button size="sm" variant="ghost" onClick={() => setOpen(!open)}>
+            {open ? t('rulesCollapse') : t('rulesExpand', { count: list.length })}
+          </Button>
+        ) : null}
+      </div>
       {list.length === 0 ? (
         <div style={styles.empty}>{empty}</div>
       ) : (
-        <>
+        <div style={styles.rulesWrap}>
           <div style={styles.rules}>
             {(open ? list : list.slice(0, COLLAPSED)).map(rule => (
               <RuleCard
@@ -595,12 +615,8 @@ export function RulesTab({ t, form }: { t: Translate; form?: ConfigPageForm | un
               />
             ))}
           </div>
-          {list.length > COLLAPSED ? (
-            <div style={styles.more}>
-              <Button size="sm" variant="outline" onClick={() => setOpen(!open)}>{open ? t('rulesCollapse') : t('rulesExpand', { count: list.length })}</Button>
-            </div>
-          ) : null}
-        </>
+          {list.length > COLLAPSED && !open ? <div style={styles.fade} aria-hidden="true" /> : null}
+        </div>
       )}
     </>
     )
