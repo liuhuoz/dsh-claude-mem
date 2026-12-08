@@ -74,22 +74,24 @@ const styles = {
   sectionHead: { display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8, margin: '14px 0 8px' } as const,
   rules: { display: 'flex', flexDirection: 'column', gap: 8 } as const,
   rulesWrap: { position: 'relative' } as const,
-  /** Collapsed: a capped, snapping scroll box. Expanded: the page scrolls instead. */
+  /**
+   * Collapsed: a capped, snapping scroll box. Expanded: the page scrolls instead.
+   * The bar is hidden — two stacked scrollbars read as a mistake, and both fades
+   * already say there is more that way. Chaining stays on, so a wheel that reaches
+   * the end of this list carries on into the page.
+   */
   listScroll: {
     maxHeight: LIST_MAX_HEIGHT,
     overflowY: 'auto',
-    overscrollBehavior: 'contain',
-    paddingRight: 6,
-    scrollbarWidth: 'thin',
-    scrollbarColor: 'var(--dsw-alias-border-l3) transparent',
+    scrollbarWidth: 'none',
     scrollSnapType: 'y proximity',
   } as const,
-  listOpen: { overflowY: 'visible', paddingRight: 6 } as const,
+  listOpen: { overflowY: 'visible' } as const,
   /** Each edge fades into the card's own fill, so it works on dark surfaces too. */
   fadeTop: {
     position: 'absolute',
     left: 0,
-    right: 6,
+    right: 0,
     top: 0,
     height: 40,
     pointerEvents: 'none',
@@ -99,7 +101,7 @@ const styles = {
   fadeBottom: {
     position: 'absolute',
     left: 0,
-    right: 6,
+    right: 0,
     bottom: 0,
     height: 40,
     pointerEvents: 'none',
