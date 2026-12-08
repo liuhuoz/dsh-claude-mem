@@ -26,7 +26,7 @@ const RULES_FILE_PATH = '/api/dsh-claude-mem/rules-file'
 const WORKSPACES_PATH = '/api/dsh-claude-mem/workspaces'
 
 /** Height of a collapsed list: about three cards and the first slice of a fourth. */
-const LIST_MAX_HEIGHT = 300
+const LIST_MAX_HEIGHT = 280
 
 /** Where a capped list sits, so a gradient only shows when something lies beyond it. */
 interface ListEdges {
@@ -74,6 +74,8 @@ const styles = {
   sectionTitle: { margin: '14px 0 8px', fontSize: 11.5, fontWeight: 600, letterSpacing: '.04em', textTransform: 'uppercase', color: 'var(--dsw-alias-label-secondary)' } as const,
   count: { color: 'var(--dsw-alias-label-tertiary)', fontWeight: 400, letterSpacing: 0, textTransform: 'none', marginLeft: 6, fontSize: 11 } as const,
   sectionHead: { display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8, margin: '14px 0 8px' } as const,
+  /** The header's control cluster: search first, then expand, both right-aligned. */
+  headActions: { display: 'flex', alignItems: 'center', gap: 6 } as const,
   rules: { display: 'flex', flexDirection: 'column', gap: 8 } as const,
   rulesWrap: { position: 'relative' } as const,
   /**
@@ -219,6 +221,31 @@ function Tags({ rule, t }: { rule: RuleView; t: Translate }): JSX.Element {
         <span style={{ ...styles.tag, background: 'color-mix(in srgb, #7c3aed 14%, transparent)', color: '#6d28d9' }}>{t('rulesCondition')}</span>
       ) : null}
     </>
+  )
+}
+
+function SearchIcon(): JSX.Element {
+  return (
+    <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round">
+      <circle cx="11" cy="11" r="7" />
+      <path d="m20 20-3.5-3.5" />
+    </svg>
+  )
+}
+
+function ChevronDownIcon(): JSX.Element {
+  return (
+    <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round">
+      <path d="m6 9 6 6 6-6" />
+    </svg>
+  )
+}
+
+function ChevronUpIcon(): JSX.Element {
+  return (
+    <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round">
+      <path d="m6 15 6-6 6 6" />
+    </svg>
   )
 }
 
@@ -502,6 +529,10 @@ export function RulesTab({ t, form }: { t: Translate; form?: ConfigPageForm | un
   const suggestList = useRef<HTMLDivElement | null>(null)
   const [inUseEdges, setInUseEdges] = useState<ListEdges>(AT_TOP)
   const [suggestEdges, setSuggestEdges] = useState<ListEdges>(AT_TOP)
+  const [inUseSearch, setInUseSearch] = useState(false)
+  const [suggestSearch, setSuggestSearch] = useState(false)
+  const [inUseQuery, setInUseQuery] = useState('')
+  const [suggestQuery, setSuggestQuery] = useState('')
   const [file, setFile] = useState<FileReading | undefined>(undefined)
   const [dismissedOpen, setDismissedOpen] = useState(false)
   const [busy, setBusy] = useState(false)
@@ -642,6 +673,16 @@ export function RulesTab({ t, form }: { t: Translate; form?: ConfigPageForm | un
     const listRef = key === 'inUse' ? inUseList : suggestList
     const edges = key === 'inUse' ? inUseEdges : suggestEdges
     const readEdges = key === 'inUse' ? readInUse : readSuggest
+    const searchOpen = key === 'inUse' ? inUseSearch : suggestSearch
+    const setSearchOpen = key === 'inUse' ? setInUseSearch : setSuggestSearch
+    const query = key === 'inUse' ? inUseQuery : suggestQuery
+    const setQuery = key === 'inUse' ? setInUseQuery : setSuggestQuery
+    // The filter runs on the same list in both states: it never expands or collapses
+    // the section by itself, it only narrows what that section shows.
+    const needle = query.trim().toLowerCase()
+    const visible = needle.length === 0
+      ? list
+      : list.filter(rule => (rule.then + ' ' + rule.when).toLowerCase().includes(needle))
     return (
     <>
       <div style={styles.sectionHead}>
@@ -653,26 +694,55 @@ export function RulesTab({ t, form }: { t: Translate; form?: ConfigPageForm | un
               : '· ' + list.length}
           </span>
         </h3>
-        {open || edges.overflow ? (
-          <Button
-            size="sm"
-            variant="ghost"
-            onClick={() => {
-              if (open) listRef.current?.scrollTo({ top: 0 })
-              setOpen(!open)
-            }}
-          >
-            {open ? t('rulesCollapse') : t('rulesExpand', { count: list.length })}
-          </Button>
-        ) : null}
+        <div style={styles.headActions}>
+          {searchOpen ? (
+            <Input
+              icon={<SearchIcon />}
+              value={query}
+              placeholder={t('rulesSearchPlaceholder')}
+              aria-label={t('rulesSearch')}
+              autoFocus
+              style={{ width: 130 }}
+              onChange={event => setQuery(event.target.value)}
+              onKeyDown={event => {
+                if (event.key !== 'Escape') return
+                setQuery('')
+                setSearchOpen(false)
+              }}
+            />
+          ) : (
+            <Tooltip label={t('rulesSearch')} side="top" portal delayMs={90}>
+              <Button size="sm" variant="ghost" aria-label={t('rulesSearch')} onClick={() => setSearchOpen(true)}>
+                <SearchIcon />
+              </Button>
+            </Tooltip>
+          )}
+          {open || edges.overflow ? (
+            <Tooltip label={open ? t('rulesCollapse') : t('rulesExpand', { count: list.length })} side="top" portal delayMs={90}>
+              <Button
+                size="sm"
+                variant="ghost"
+                aria-label={open ? t('rulesCollapse') : t('rulesExpand', { count: list.length })}
+                onClick={() => {
+                  if (open) listRef.current?.scrollTo({ top: 0 })
+                  setOpen(!open)
+                }}
+              >
+                {open ? <ChevronUpIcon /> : <ChevronDownIcon />}
+              </Button>
+            </Tooltip>
+          ) : null}
+        </div>
       </div>
       {list.length === 0 ? (
         <div style={styles.empty}>{empty}</div>
+      ) : visible.length === 0 ? (
+        <div style={styles.empty}>{t('rulesNoMatch')}</div>
       ) : (
         <div style={styles.rulesWrap}>
           <div ref={listRef} onScroll={readEdges} style={open ? styles.listOpen : styles.listScroll}>
             <div style={styles.rules}>
-              {list.map(rule => (
+              {visible.map(rule => (
                 <RuleCard
                   key={rule.id}
                   rule={rule}
