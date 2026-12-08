@@ -235,6 +235,14 @@ export const en = {
   sessionSeatHint: 'Where the read-only control appears inside a session; “Off” hides all three. /mem-readonly still switches the mode',
   seatHero: 'Show the control on the New Session page',
   seatHeroHint: 'Whether the control appears on the New Session page',
+  quickTitle: 'dsh-claude-mem quick settings',
+  quickSave: 'Save',
+  quickSaved: 'Saved',
+  quickConflict: 'Not saved: the settings changed elsewhere. Try again.',
+  quickTestFirst: 'Test the address before saving it',
+  quickEffective: 'In use: {url}',
+  quickUnavailable: 'This host serves no configuration form, so changes have to go through the full settings page',
+  quickOpenFull: 'Open full settings',
 } as const
 
 /** Keys the page renders. */
@@ -468,6 +476,14 @@ export const zh: Record<MessageKey, string> = {
   sessionSeatHint: '控件出现在会话页的哪个位置；选「关闭」三个位置都不显示。/mem-readonly 始终可用',
   seatHero: '在新会话页显示记忆读写控件',
   seatHeroHint: '控件是否出现在新会话页面',
+  quickTitle: 'dsh-claude-mem 快速设置',
+  quickSave: '保存',
+  quickSaved: '已保存',
+  quickConflict: '未保存：设置已在别处修改，请重试',
+  quickTestFirst: '保存前请先测试这个地址',
+  quickEffective: '当前实际使用：{url}',
+  quickUnavailable: '当前宿主未提供配置表单，请进完整设置页修改',
+  quickOpenFull: '打开完整设置',
 }
 
 declare module '@deepseek-ai/dsh-client-ui-slots' {
