@@ -19,11 +19,12 @@ import { RulesTab } from './rules.js'
 import { Heatmap } from './heatmap.js'
 import { CompositionRing, NEUTRAL_COLOR, ProjectRanking, StackedBars, crossTotals, lastDays, projectColor, typeColor, windowTotals } from './breakdown.js'
 import type { Translate } from './messages.js'
+import { subscribePanelTab, takePanelTab, type PanelTab } from './panel-focus.js'
 
 /** The bridge the host registers. */
 const OVERVIEW_PATH = '/api/dsh-claude-mem/overview'
 
-type TabKey = 'overview' | 'trend' | 'sessions' | 'rules' | 'settings'
+type TabKey = PanelTab
 
 const TABS: readonly { key: TabKey; label: (t: Translate) => string }[] = [
   { key: 'overview', label: (t) => t('tabOverview') },
@@ -693,7 +694,14 @@ function SessionsTab({ t }: { t: Translate }): JSX.Element {
 
 /** The panel: tab strip plus the selected page. */
 export function ClaudeMemTabs({ t, form }: { t: Translate; form?: ConfigPageForm | undefined }): JSX.Element {
-  const [tab, setTab] = useState<TabKey>('overview')
+  // A caller can ask for a tab before the panel exists (the Plugins page's quick
+  // card does), so the initializer takes a pending request and the effect below
+  // honours one made while this panel is already mounted.
+  const [tab, setTab] = useState<TabKey>(() => takePanelTab() ?? 'overview')
+  useEffect(() => subscribePanelTab(() => {
+    const next = takePanelTab()
+    if (next !== undefined) setTab(next)
+  }), [])
   // The viewer link lives in the tab strip now, so the shell owns the one number
   // it needs: the port the worker published.
   const [viewerPort, setViewerPort] = useState<number | undefined>(undefined)
