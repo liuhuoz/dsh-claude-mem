@@ -129,13 +129,13 @@ const styles = {
 function Bars({ level, label }: { level: 'strong' | 'steady' | 'light'; label: string }): JSX.Element {
   const filled = level === 'strong' ? 3 : level === 'steady' ? 2 : 1
   return (
-    <span role="img" title={label} aria-label={label} style={{ display: 'inline-flex', alignItems: 'flex-end', gap: 2, height: 12 }}>
-      {[6, 8, 10].map((height, index) => (
+    <span role="img" title={label} aria-label={label} style={{ display: 'inline-flex', alignItems: 'flex-end', gap: 3, height: 14 }}>
+      {[7, 10, 14].map((height, index) => (
         <i
           key={height}
           style={{
             display: 'block',
-            width: 4,
+            width: 5,
             height,
             borderRadius: 999,
             background: index < filled ? 'currentColor' : 'var(--dsw-alias-border-l2)',
@@ -398,7 +398,17 @@ function RuleCard({ rule, inUse, enabled, t, busy, onOpen, onToggle, onDismiss }
   return (
     <article style={{ ...styles.card, cursor: 'pointer' }} onClick={onOpen}>
       <div style={styles.top}>
-        <span style={styles.lead}>{inUse ? <Tags rule={rule} t={t} /> : <Bars level={strength} label={strengthLabel} />}</span>
+        <span
+          style={{
+            ...styles.lead,
+            // The glyph reads as a column marker: it centres on the whole card, while
+            // the scope tags stay pinned to the first line.
+            alignSelf: inUse ? 'flex-start' : 'stretch',
+            justifyContent: inUse ? 'flex-start' : 'center',
+          }}
+        >
+          {inUse ? <Tags rule={rule} t={t} /> : <Bars level={strength} label={strengthLabel} />}
+        </span>
         <div style={styles.body}>
           <div style={styles.text}>{rule.then}</div>
           {rule.when.length > 0 && !inUse ? <div style={styles.when}>{rule.when}</div> : null}
