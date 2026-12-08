@@ -13,6 +13,7 @@ import { Button, Input, StateDot, Switch } from '@deepseek-ai/dsh-client-ui-prim
 import type { ConfigPageForm } from '@deepseek-ai/dsh-client-ui-plugin-manager/client'
 import type { SettingsPathOpView } from '@deepseek-ai/dsh-api-remotes/client'
 import { HEALTH_BRIDGE_PATH, parseHealth, readHealth, type McpClientReading } from '../probe.js'
+import { ChevronDownIcon, ChevronUpIcon } from './icon.js'
 import { DEFAULT_FILE_CONTEXT_TOOLS, DEFAULT_TOOL_NAMES, SESSION_SEATS, type SessionSeat } from '../settings.js'
 import type { MessageKey } from './messages.js'
 
@@ -94,7 +95,7 @@ const layout = {
   /** The fold header of the advanced card, on the card's own title type. */
   cardHeading: { margin: 0 } as const,
   cardHeader: { display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8, width: '100%', boxSizing: 'border-box', margin: 0, padding: 0, border: 'none', background: 'transparent', color: 'inherit', font: 'inherit', textAlign: 'left', cursor: 'pointer' } as const,
-  chevron: { fontSize: 10, lineHeight: '18px', color: 'var(--dsw-alias-label-tertiary)' } as const,
+  chevron: { display: 'inline-flex', alignItems: 'center', color: 'var(--dsw-alias-label-tertiary)' } as const,
   advancedBody: { display: 'flex', flexDirection: 'column', gap: 14 } as const,
   /** The one dropdown on the page: the card's own surface, edge and radius. */
   selectWrap: { position: 'relative', display: 'inline-flex', alignItems: 'center' } as const,
@@ -611,7 +612,7 @@ export function ClaudeMemPage({ t, view, form }: ClaudeMemPageProps): JSX.Elemen
             onClick={() => setAdvancedOpen(current => !current)}
           >
             <span style={layout.title}>{t('advancedTitle')}</span>
-            <span style={layout.chevron} aria-hidden="true">{advancedOpen ? '▾' : '▸'}</span>
+            <span style={layout.chevron} aria-hidden="true">{advancedOpen ? <ChevronUpIcon /> : <ChevronDownIcon />}</span>
           </button>
         </h3>
         {advancedOpen ? (
