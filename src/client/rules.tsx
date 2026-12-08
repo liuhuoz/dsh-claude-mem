@@ -61,7 +61,9 @@ const styles = {
   rules: { display: 'flex', flexDirection: 'column', gap: 8 } as const,
   card: { background: 'var(--dsw-alias-bg-layer-1)', border: '1px solid var(--dsw-alias-border-l2)', borderRadius: 10, padding: '11px 12px' } as const,
   top: { display: 'flex', gap: 9, alignItems: 'flex-start' } as const,
-  lead: { flex: 'none', width: 54, display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 4, paddingTop: 2 } as const,
+  // Just wide enough for a two-character scope tag and the strength glyph; the
+  // column only needed the slack while the tags sat two-up.
+  lead: { flex: 'none', width: 40, display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 4, paddingTop: 2 } as const,
   tag: { fontSize: 10.5, lineHeight: '16px', padding: '0 7px', borderRadius: 999, whiteSpace: 'nowrap' } as const,
   body: { minWidth: 0, flex: 1 } as const,
   text: { fontSize: 13, lineHeight: '19px' } as const,
