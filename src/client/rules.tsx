@@ -66,6 +66,8 @@ const styles = {
   injectRow: { display: 'flex', alignItems: 'center', gap: 8, marginTop: 5 } as const,
   stat: { background: 'var(--dsw-alias-bg-layer-1)', border: '1px solid var(--dsw-alias-border-l2)', borderRadius: 10, padding: '9px 12px', textAlign: 'left' } as const,
   statClick: { cursor: 'pointer', font: 'inherit', color: 'inherit' } as const,
+  /** The one line under the tab strip: the page title lives in the tab itself. */
+  subtitle: { margin: 0, fontSize: 12, lineHeight: '18px', color: 'var(--dsw-alias-label-tertiary)' } as const,
   statKey: { fontSize: 11, color: 'var(--dsw-alias-label-tertiary)' } as const,
   statValue: { fontSize: 13, marginTop: 2, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' } as const,
   scroll: { flex: 1, minHeight: 0, overflowY: 'auto', paddingBottom: 24, paddingRight: 2 } as const,
@@ -703,6 +705,7 @@ export function RulesTab({ t, form }: { t: Translate; form?: ConfigPageForm | un
 
   return (
     <div style={styles.root}>
+      <p style={styles.subtitle}>{t('rulesSubtitle')}</p>
       <div style={styles.stats}>
         <button type="button" style={{ ...styles.stat, ...styles.statClick }} onClick={() => void openFile()} title={t('rulesPreviewTitle')}>
           <div style={styles.statKey}>{t('rulesStatFile')}</div>
