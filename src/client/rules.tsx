@@ -14,6 +14,7 @@ import type { ReactNode } from 'react'
 import { Button, Input, Switch, Tooltip } from '@deepseek-ai/dsh-client-ui-primitives'
 import type { ConfigPageForm } from '@deepseek-ai/dsh-client-ui-plugin-manager/client'
 import { ruleStrength, type RuleView, type RulesSnapshot } from '../rules-view.js'
+import { ChevronDownIcon, ChevronUpIcon } from './icon.js'
 import type { Translate } from './messages.js'
 
 /** Host route that reads the snapshot and accepts a rule change. */
@@ -229,22 +230,6 @@ function SearchIcon(): JSX.Element {
     <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round">
       <circle cx="11" cy="11" r="7" />
       <path d="m20 20-3.5-3.5" />
-    </svg>
-  )
-}
-
-function ChevronDownIcon(): JSX.Element {
-  return (
-    <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round">
-      <path d="m6 9 6 6 6-6" />
-    </svg>
-  )
-}
-
-function ChevronUpIcon(): JSX.Element {
-  return (
-    <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round">
-      <path d="m6 15 6-6 6 6" />
     </svg>
   )
 }
