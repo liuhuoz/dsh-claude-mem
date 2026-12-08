@@ -49,9 +49,6 @@ type Load =
 
 const styles = {
   root: { position: 'relative', display: 'flex', flexDirection: 'column', gap: 10, flex: '1 1 auto', minHeight: 0 } as const,
-  head: { display: 'flex', alignItems: 'flex-start', justifyContent: 'space-between', gap: 16 } as const,
-  title: { margin: 0, fontSize: 15, fontWeight: 600, lineHeight: '22px' } as const,
-  sub: { margin: '3px 0 0', fontSize: 12, lineHeight: '18px', color: 'var(--dsw-alias-label-tertiary)' } as const,
   stats: { display: 'grid', gridTemplateColumns: 'repeat(5, minmax(0, 1fr))', gap: 9 } as const,
   injectRow: { display: 'flex', alignItems: 'center', gap: 8, marginTop: 5 } as const,
   stat: { background: 'var(--dsw-alias-bg-layer-1)', border: '1px solid var(--dsw-alias-border-l2)', borderRadius: 10, padding: '9px 12px', textAlign: 'left' } as const,
@@ -605,12 +602,6 @@ export function RulesTab({ t, form }: { t: Translate; form?: ConfigPageForm | un
 
   return (
     <div style={styles.root}>
-      <div style={styles.head}>
-        <div>
-          <h2 style={styles.title}>{t('rulesTitle')}</h2>
-          <p style={styles.sub}>{t('rulesSubtitle')}</p>
-        </div>
-      </div>
       <div style={styles.stats}>
         <button type="button" style={{ ...styles.stat, ...styles.statClick }} onClick={() => void openFile()} title={t('rulesPreviewTitle')}>
           <div style={styles.statKey}>{t('rulesStatFile')}</div>
