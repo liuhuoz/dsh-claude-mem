@@ -25,8 +25,21 @@ const RULES_FILE_PATH = '/api/dsh-claude-mem/rules-file'
 /** Host route that returns the workspaces a rule can be scoped to. */
 const WORKSPACES_PATH = '/api/dsh-claude-mem/workspaces'
 
-/** How many cards one collapsed section shows. */
-const COLLAPSED = 3
+/** Height of a collapsed list: about three cards and the first slice of a fourth. */
+const LIST_MAX_HEIGHT = 300
+
+/** Where a capped list sits, so a gradient only shows when something lies beyond it. */
+interface ListEdges {
+  readonly top: boolean
+  readonly bottom: boolean
+  readonly overflow: boolean
+}
+
+const AT_TOP: ListEdges = { top: true, bottom: false, overflow: false }
+
+function sameEdges(a: ListEdges, b: ListEdges): boolean {
+  return a.top === b.top && a.bottom === b.bottom && a.overflow === b.overflow
+}
 
 /** How many characters of a rule's requirement the worker keeps when it renders the file. */
 const THEN_LIMIT = 200
@@ -60,19 +73,40 @@ const styles = {
   count: { color: 'var(--dsw-alias-label-tertiary)', fontWeight: 400, letterSpacing: 0, textTransform: 'none', marginLeft: 6, fontSize: 11 } as const,
   sectionHead: { display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8, margin: '14px 0 8px' } as const,
   rules: { display: 'flex', flexDirection: 'column', gap: 8 } as const,
-  /** The collapsed list's tail: only the last card fades, so nothing shows below it. */
   rulesWrap: { position: 'relative' } as const,
-  fade: {
+  /** Collapsed: a capped, snapping scroll box. Expanded: the page scrolls instead. */
+  listScroll: {
+    maxHeight: LIST_MAX_HEIGHT,
+    overflowY: 'auto',
+    overscrollBehavior: 'contain',
+    paddingRight: 6,
+    scrollbarWidth: 'thin',
+    scrollbarColor: 'var(--dsw-alias-border-l3) transparent',
+    scrollSnapType: 'y proximity',
+  } as const,
+  listOpen: { overflowY: 'visible', paddingRight: 6 } as const,
+  /** Each edge fades into the card's own fill, so it works on dark surfaces too. */
+  fadeTop: {
     position: 'absolute',
     left: 0,
-    right: 0,
+    right: 6,
+    top: 0,
+    height: 40,
+    pointerEvents: 'none',
+    borderRadius: '10px 10px 0 0',
+    background: 'linear-gradient(to bottom, var(--dsw-alias-bg-layer-1), transparent)',
+  } as const,
+  fadeBottom: {
+    position: 'absolute',
+    left: 0,
+    right: 6,
     bottom: 0,
-    height: 64,
+    height: 40,
     pointerEvents: 'none',
     borderRadius: '0 0 10px 10px',
-    background: 'linear-gradient(to bottom, transparent, var(--dsw-alias-bg-layer-1))',
+    background: 'linear-gradient(to top, var(--dsw-alias-bg-layer-1), transparent)',
   } as const,
-  card: { background: 'var(--dsw-alias-bg-layer-1)', border: '1px solid var(--dsw-alias-border-l2)', borderRadius: 10, padding: '11px 12px' } as const,
+  card: { background: 'var(--dsw-alias-bg-layer-1)', border: '1px solid var(--dsw-alias-border-l2)', borderRadius: 10, padding: '11px 12px', scrollSnapAlign: 'start' } as const,
   top: { display: 'flex', gap: 9, alignItems: 'flex-start' } as const,
   // Just wide enough for a two-character scope tag and the strength glyph; the
   // column only needed the slack while the tags sat two-up.
@@ -460,6 +494,10 @@ export function RulesTab({ t, form }: { t: Translate; form?: ConfigPageForm | un
   const [load, setLoad] = useState<Load>({ kind: 'loading' })
   const [inUseOpen, setInUseOpen] = useState(false)
   const [suggestOpen, setSuggestOpen] = useState(false)
+  const inUseList = useRef<HTMLDivElement | null>(null)
+  const suggestList = useRef<HTMLDivElement | null>(null)
+  const [inUseEdges, setInUseEdges] = useState<ListEdges>(AT_TOP)
+  const [suggestEdges, setSuggestEdges] = useState<ListEdges>(AT_TOP)
   const [file, setFile] = useState<FileReading | undefined>(undefined)
   const [dismissedOpen, setDismissedOpen] = useState(false)
   const [busy, setBusy] = useState(false)
@@ -467,6 +505,32 @@ export function RulesTab({ t, form }: { t: Translate; form?: ConfigPageForm | un
   const [editing, setEditing] = useState<RuleView | undefined>(undefined)
   const [workspaces, setWorkspaces] = useState<readonly string[]>([])
   const injectOn = form?.state?.value?.injectRules === true
+
+  /** Read one list's scroll position: which edge hides a gradient, and whether it scrolls. */
+  const measure = useCallback((element: HTMLDivElement | null, apply: (next: ListEdges) => void): void => {
+    if (element === null) {
+      apply(AT_TOP)
+      return
+    }
+    const overflow = element.scrollHeight > element.clientHeight + 1
+    const top = element.scrollTop <= 1
+    const bottom = element.scrollTop + element.clientHeight >= element.scrollHeight - 1
+    apply({ top, bottom, overflow })
+  }, [])
+
+  const readInUse = useCallback((): void => {
+    measure(inUseList.current, next => setInUseEdges(prev => (sameEdges(prev, next) ? prev : next)))
+  }, [measure])
+
+  const readSuggest = useCallback((): void => {
+    measure(suggestList.current, next => setSuggestEdges(prev => (sameEdges(prev, next) ? prev : next)))
+  }, [measure])
+
+  // Cards change height with the data, so the edges are re-read after every render.
+  useEffect(() => {
+    readInUse()
+    readSuggest()
+  })
 
   /**
    * The read path, and the only one the list is allowed to trust: a mutation response
@@ -571,6 +635,9 @@ export function RulesTab({ t, form }: { t: Translate; form?: ConfigPageForm | un
   const section = (key: 'inUse' | 'suggest', list: readonly RuleView[], open: boolean, setOpen: (next: boolean) => void, empty: string, inUseCard: boolean): JSX.Element => {
     const onCount = list.filter(rule => rule.status === 'on').length
     const offCount = list.length - onCount
+    const listRef = key === 'inUse' ? inUseList : suggestList
+    const edges = key === 'inUse' ? inUseEdges : suggestEdges
+    const readEdges = key === 'inUse' ? readInUse : readSuggest
     return (
     <>
       <div style={styles.sectionHead}>
@@ -582,8 +649,15 @@ export function RulesTab({ t, form }: { t: Translate; form?: ConfigPageForm | un
               : '· ' + list.length}
           </span>
         </h3>
-        {list.length > COLLAPSED ? (
-          <Button size="sm" variant="ghost" onClick={() => setOpen(!open)}>
+        {open || edges.overflow ? (
+          <Button
+            size="sm"
+            variant="ghost"
+            onClick={() => {
+              if (open) listRef.current?.scrollTo({ top: 0 })
+              setOpen(!open)
+            }}
+          >
             {open ? t('rulesCollapse') : t('rulesExpand', { count: list.length })}
           </Button>
         ) : null}
@@ -592,30 +666,33 @@ export function RulesTab({ t, form }: { t: Translate; form?: ConfigPageForm | un
         <div style={styles.empty}>{empty}</div>
       ) : (
         <div style={styles.rulesWrap}>
-          <div style={styles.rules}>
-            {(open ? list : list.slice(0, COLLAPSED)).map(rule => (
-              <RuleCard
-                key={rule.id}
-                rule={rule}
-                inUse={inUseCard}
-                enabled={rule.status === 'on'}
-                t={t}
-                busy={busy}
-                onOpen={() => setEditing(rule)}
-                onToggle={next => void apply(
-                  { action: inUseCard ? (next ? 'turn-on' : 'turn-off') : 'approve', ruleId: rule.id },
-                  inUseCard ? (next ? t('rulesOn') : t('rulesOff')) : t('rulesApproved'),
-                  { action: inUseCard ? (next ? 'turn-off' : 'turn-on') : 'dismiss', ruleId: rule.id },
-                )}
-                onDismiss={() => void apply(
-                  { action: 'dismiss', ruleId: rule.id },
-                  t('rulesIgnored'),
-                  { action: 'restore-suggestion', ruleId: rule.id },
-                )}
-              />
-            ))}
+          <div ref={listRef} onScroll={readEdges} style={open ? styles.listOpen : styles.listScroll}>
+            <div style={styles.rules}>
+              {list.map(rule => (
+                <RuleCard
+                  key={rule.id}
+                  rule={rule}
+                  inUse={inUseCard}
+                  enabled={rule.status === 'on'}
+                  t={t}
+                  busy={busy}
+                  onOpen={() => setEditing(rule)}
+                  onToggle={next => void apply(
+                    { action: inUseCard ? (next ? 'turn-on' : 'turn-off') : 'approve', ruleId: rule.id },
+                    inUseCard ? (next ? t('rulesOn') : t('rulesOff')) : t('rulesApproved'),
+                    { action: inUseCard ? (next ? 'turn-off' : 'turn-on') : 'dismiss', ruleId: rule.id },
+                  )}
+                  onDismiss={() => void apply(
+                    { action: 'dismiss', ruleId: rule.id },
+                    t('rulesIgnored'),
+                    { action: 'restore-suggestion', ruleId: rule.id },
+                  )}
+                />
+              ))}
+            </div>
           </div>
-          {list.length > COLLAPSED && !open ? <div style={styles.fade} aria-hidden="true" /> : null}
+          {open || !edges.overflow || edges.top ? null : <div style={styles.fadeTop} aria-hidden="true" />}
+          {open || !edges.overflow || edges.bottom ? null : <div style={styles.fadeBottom} aria-hidden="true" />}
         </div>
       )}
     </>
