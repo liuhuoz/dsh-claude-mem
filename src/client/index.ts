@@ -11,7 +11,9 @@ import type { Context } from '@deepseek-ai/cordis'
 import type { SlotCore } from '@deepseek-ai/dsh-client-ui-slots'
 import type { LocaleRuntime } from '@deepseek-ai/dsh-client-locale/client'
 import { ClaudeMemPage } from './page.js'
-import { registerSidebar } from './sidebar.js'
+import { PANEL_ID, registerSidebar } from './sidebar.js'
+import { createScopeStore, registerQuickSettings } from './quick-settings.js'
+import { requestPanelTab } from './panel-focus.js'
 import { en, zh } from './messages.js'
 import { MemoryModeControl, READ_ONLY_COMMAND, type MemoryModeVariant } from './memory-mode.js'
 
@@ -53,6 +55,53 @@ export function apply(ctx: Context): void {
 
   // The sidebar row is a convenience over the same page; a shell that cannot
   // serve it, or a user who left the switch off, simply has no row.
+  // The bundle's own page carries the four quick items; the full page stays on the
+  // row. Both write through the row's configuration scope, so the two cannot
+  // disagree, and the card needs no host form of its own.
+  const quickScope = createScopeStore()
+  let layoutFace: { selectPanel?(id: string): void } | undefined
+  try {
+    const seat = ctx as unknown as {
+      inject?: (deps: readonly string[], run: (inner: { layout?: { selectPanel?(id: string): void } }) => (() => void) | void) => unknown
+    }
+    seat.inject?.(['layout'], (inner) => {
+      layoutFace = inner.layout
+      return () => {
+        layoutFace = undefined
+      }
+    })
+  } catch {
+    /* a shell without a layout keeps the door inert rather than failing the card */
+  }
+  ctx.effect(() => registerQuickSettings(
+    slots as unknown as Parameters<typeof registerQuickSettings>[0],
+    {
+      packageName: PACKAGE,
+      locale: LOCALE,
+      store: quickScope,
+      onOpenSettings: () => {
+        requestPanelTab('settings')
+        layoutFace?.selectPanel?.(PANEL_ID)
+      },
+    },
+  ))
+  try {
+    const seat = ctx as unknown as {
+      inject?: (
+        deps: readonly string[],
+        run: (inner: { configForms?: { get(id: string): Parameters<typeof quickScope.attach>[0] } }) => (() => void) | void,
+      ) => unknown
+    }
+    seat.inject?.(['configForms'], (inner) => {
+      quickScope.attach(inner.configForms?.get(ROW_ID))
+      return () => {
+        quickScope.attach(undefined)
+      }
+    })
+  } catch {
+    /* a shell without the settings service leaves the card read-only */
+  }
+
   ctx.effect(() => registerSidebar(ctx, { rowId: ROW_ID, locale }))
   // The read-only control rides the host command channel; a shell without it
   // shows no control, and the slash command stays the way in.

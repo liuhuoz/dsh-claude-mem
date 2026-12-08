@@ -94,10 +94,16 @@ describe('client bundle', () => {
       { namespace: 'dsh-claude-mem', locale: 'en' },
       { namespace: 'dsh-claude-mem', locale: 'zh' },
     ])
-    expect(registrations).toHaveLength(1)
+    expect(registrations).toHaveLength(2)
     expect(registrations[0]).toMatchObject({
       name: 'plugins.row.config',
       key: '@liuhuoz/dsh-claude-mem#dsh-claude-mem',
+      locale: 'dsh-claude-mem',
+    })
+    // The bundle's own page carries the quick card, keyed by the package name.
+    expect(registrations[1]).toMatchObject({
+      name: 'plugins.bundle.config',
+      key: '@liuhuoz/dsh-claude-mem',
       locale: 'dsh-claude-mem',
     })
   })
@@ -151,12 +157,13 @@ describe('client bundle', () => {
 
   it.skipIf(entry === undefined)('leaves the rail row out while the switch is off', () => {
     const registrations = applyWithScope(false)
-    expect(registrations.map(options => options.name)).toEqual(['plugins.row.config'])
+    expect(registrations.map(options => options.name)).toEqual(['plugins.row.config', 'plugins.bundle.config'])
   })
 
   it.skipIf(entry === undefined)('yields to a shell that serves no configuration forms', () => {
     const registrations = applyWithScope(undefined, false)
-    expect(registrations.map(options => options.name)).toEqual(['plugins.row.config'])
+    // The card renders without a scope and says so; only the writes wait for it.
+    expect(registrations.map(options => options.name)).toEqual(['plugins.row.config', 'plugins.bundle.config'])
   })
 
   /** Apply the bundle against a shell that serves the command channel. */
