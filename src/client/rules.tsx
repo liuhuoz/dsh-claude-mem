@@ -132,7 +132,6 @@ const styles = {
   // One fixed width for the widest card (ignore + edit + switch: 35 + 8 + 35 + 8 + 36),
   // so a card with fewer controls keeps the same text column as one with more.
   actions: { flex: 'none', display: 'flex', alignItems: 'center', justifyContent: 'flex-end', gap: 8, width: 122 } as const,
-  iconButton: { width: 28, height: 28, display: 'inline-flex', alignItems: 'center', justifyContent: 'center', border: 'none', background: 'transparent', color: 'var(--dsw-alias-label-tertiary)', borderRadius: 8, cursor: 'pointer', padding: 0 } as const,
   empty: { border: '1px dashed var(--dsw-alias-border-l2)', borderRadius: 10, padding: '18px 14px', textAlign: 'center', color: 'var(--dsw-alias-label-tertiary)', fontSize: 12.5 } as const,
 
   backdrop: { position: 'fixed', inset: 0, background: 'var(--dsw-alias-bg-mask-1)', backdropFilter: 'var(--dsw-mask-blur)', zIndex: 60 } as const,
