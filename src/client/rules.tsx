@@ -151,6 +151,8 @@ const styles = {
   } as const,
   toast: { position: 'fixed', left: '50%', bottom: 26, transform: 'translateX(-50%)', display: 'flex', alignItems: 'center', gap: 12, background: 'var(--dsw-alias-label-primary)', color: 'var(--dsw-alias-bg-layer-1)', fontSize: 12, padding: '8px 12px', borderRadius: 10, zIndex: 70 } as const,
   cols: { flex: 1, minHeight: 0, display: 'grid', gridTemplateColumns: 'minmax(0, 1.85fr) minmax(300px, 1fr)' } as const,
+  /** The create dialog carries the form alone, so it needs one full-width column. */
+  colsSingle: { flex: 1, minHeight: 0, display: 'grid', gridTemplateColumns: 'minmax(0, 1fr)' } as const,
   pane: { minHeight: 0, overflowY: 'auto', padding: '16px 20px 22px', borderRight: '1px solid var(--dsw-alias-border-l2)' } as const,
   editPane: { minHeight: 0, display: 'flex', flexDirection: 'column' } as const,
   form: { flex: 1, minHeight: 0, overflowY: 'auto', padding: '14px 16px 10px', display: 'flex', flexDirection: 'column', gap: 11 } as const,
@@ -222,6 +224,20 @@ function Tags({ rule, t }: { rule: RuleView; t: Translate }): JSX.Element {
         <span style={{ ...styles.tag, background: 'color-mix(in srgb, #7c3aed 14%, transparent)', color: '#6d28d9' }}>{t('rulesCondition')}</span>
       ) : null}
     </>
+  )
+}
+
+/** The asterisk that marks a field the worker refuses when it is empty. */
+function RequiredMark(): JSX.Element {
+  return <span aria-hidden="true" style={{ color: '#dc2626', marginLeft: 2 }}>*</span>
+}
+
+function PlusIcon(): JSX.Element {
+  return (
+    <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round">
+      <path d="M12 5v14" />
+      <path d="M5 12h14" />
+    </svg>
   )
 }
 
@@ -305,20 +321,22 @@ function kindLabel(kind: string, t: Translate): string {
   return kind
 }
 /** The detail and edit dialog one card opens. */
-function EditorDialog({ rule, inUse, projects, t, busy, onCancel, onSave }: {
-  rule: RuleView
+function EditorDialog({ rule, create, inUse, projects, t, busy, onCancel, onSave }: {
+  rule?: RuleView
+  /** No evidence to show: one column, the form only. */
+  create?: boolean
   inUse: boolean
   projects: readonly string[]
   t: Translate
   busy: boolean
   onCancel: () => void
-  onSave: (action: 'edit' | 'approve', rule: { scopeTier: string; scopeName: string; when: string; then: string }) => void
+  onSave: (action: 'edit' | 'approve' | 'add', rule: { scopeTier: string; scopeName: string; when: string; then: string }) => void
 }): JSX.Element {
-  const [tier, setTier] = useState(rule.scopeTier)
-  const [project, setProject] = useState(rule.scopeTier === 'project' ? rule.scopeName : (projects[0] ?? ''))
-  const [situation, setSituation] = useState(rule.scopeTier === 'situation' ? rule.scopeName : '')
-  const [when, setWhen] = useState(rule.when)
-  const [then, setThen] = useState(rule.then)
+  const [tier, setTier] = useState(rule?.scopeTier ?? 'everywhere')
+  const [project, setProject] = useState(rule !== undefined && rule.scopeTier === 'project' ? rule.scopeName : (projects[0] ?? ''))
+  const [situation, setSituation] = useState(rule !== undefined && rule.scopeTier === 'situation' ? rule.scopeName : '')
+  const [when, setWhen] = useState(rule?.when ?? '')
+  const [then, setThen] = useState(rule?.then ?? '')
   const area = useRef<HTMLTextAreaElement | null>(null)
 
   useLayoutEffect(() => {
@@ -352,23 +370,26 @@ function EditorDialog({ rule, inUse, projects, t, busy, onCancel, onSave }: {
   const reads = [tier === 'project' ? project : tier === 'situation' ? (situation.trim() || '…') : '', when.trim() ? when.trim() + '：' : '', then.trim() || '…'].filter(Boolean).join(' ')
   const scopeLabel = tier === 'everywhere' ? t('rulesScopeGlobal') : tier === 'project' ? t('rulesScopeProject') : t('rulesScopeSituation')
 
-  const submit = (action: 'edit' | 'approve'): void => {
+  const submit = (action: 'edit' | 'approve' | 'add'): void => {
     if (invalid.length > 0) return
     onSave(action, { scopeTier: tier, scopeName, when: when.trim(), then: then.trim() })
   }
 
   return (
-    <DialogFrame wide onClose={onCancel}>
+    <DialogFrame wide={create !== true} onClose={onCancel}>
         <div style={styles.dialogHead}>
           <div style={{ minWidth: 0 }}>
-            <h3 style={{ margin: 0, fontSize: 14, fontWeight: 600 }}>{inUse ? t('rulesEditTitle') : t('rulesEditSuggestion')}</h3>
-            <p style={{ margin: '4px 0 0', fontSize: 11.5, color: 'var(--dsw-alias-label-tertiary)', lineHeight: '17px' }}>{inUse ? t('rulesEditSubInUse') : t('rulesEditSubSuggestion')}</p>
+            <h3 style={{ margin: 0, fontSize: 14, fontWeight: 600 }}>{create === true ? t('rulesNewTitle') : inUse ? t('rulesEditTitle') : t('rulesEditSuggestion')}</h3>
+            <p style={{ margin: '4px 0 0', fontSize: 11.5, color: 'var(--dsw-alias-label-tertiary)', lineHeight: '17px' }}>
+              {create === true ? t('rulesNewSub') : inUse ? t('rulesEditSubInUse') : t('rulesEditSubSuggestion')}
+            </p>
           </div>
           <div style={{ marginLeft: 'auto' }}>
             <Button size="sm" variant="ghost" aria-label={t('rulesCancel')} onClick={onCancel}><CloseIcon /></Button>
           </div>
         </div>
-        <div style={styles.cols}>
+        <div style={create === true ? styles.colsSingle : styles.cols}>
+          {create === true || rule === undefined ? null : (
           <div style={styles.pane}>
             <p style={{ margin: '0 0 12px', fontSize: 14, lineHeight: '22px' }}>{rule.then}</p>
             <div style={{ display: 'flex', flexWrap: 'wrap', gap: '6px 14px', fontSize: 11.5, color: 'var(--dsw-alias-label-tertiary)' }}>
@@ -393,6 +414,7 @@ function EditorDialog({ rule, inUse, projects, t, busy, onCancel, onSave }: {
               </div>
             )}
           </div>
+          )}
           <div style={styles.editPane}>
             <div style={styles.form}>
               <label style={styles.field}>
@@ -405,30 +427,34 @@ function EditorDialog({ rule, inUse, projects, t, busy, onCancel, onSave }: {
               </label>
               {tier === 'project' ? (
                 <label style={styles.field}>
-                  <span style={styles.fieldLabel}>{t('rulesProjectLabel')}</span>
-                  <select style={{ ...styles.fieldBox, fontFamily: 'inherit', height: 32, padding: '0 8px' }} value={project} onChange={event => setProject(event.target.value)}>
+                  <span style={styles.fieldLabel}>{t('rulesProjectLabel')}<RequiredMark /></span>
+                  <select required style={{ ...styles.fieldBox, fontFamily: 'inherit', height: 32, padding: '0 8px' }} value={project} onChange={event => setProject(event.target.value)}>
                     {projects.map(name => <option key={name} value={name}>{name}</option>)}
                   </select>
                 </label>
               ) : null}
               {tier === 'situation' ? (
                 <label style={styles.field}>
-                  <span style={styles.fieldLabel}>{t('rulesSituationLabel')}</span>
-                  <Input value={situation} placeholder={t('rulesSituationPlaceholder')} onChange={event => setSituation(event.target.value)} />
+                  <span style={styles.fieldLabel}>{t('rulesSituationLabel')}<RequiredMark /></span>
+                  <Input required value={situation} placeholder={t('rulesSituationPlaceholder')} onChange={event => setSituation(event.target.value)} />
                 </label>
               ) : null}
               <label style={styles.field}>
-                <span style={styles.fieldLabel}>{t('rulesWhenLabel')}</span>
+                <span style={styles.fieldLabel}>
+                  {t('rulesWhenLabel')}
+                  <span style={{ marginLeft: 6, fontWeight: 400, fontSize: 10.5, color: 'var(--dsw-alias-label-tertiary)' }}>{t('rulesOptional')}</span>
+                </span>
                 <Input value={when} placeholder={t('rulesWhenPlaceholder')} onChange={event => setWhen(event.target.value)} />
               </label>
               <label style={styles.field}>
                 <span style={styles.fieldLabel}>
                   {t('rulesThenLabel')}
+                  <RequiredMark />
                   <span style={{ marginLeft: 8, fontWeight: 400, color: tooLong ? '#b45309' : 'var(--dsw-alias-label-tertiary)' }}>
                     {then.trim().length}/{THEN_LIMIT}
                   </span>
                 </span>
-                <textarea ref={area} style={{ ...styles.fieldBox, padding: '6px 8px', resize: 'none' }} value={then} placeholder={t('rulesThenPlaceholder')} onChange={event => setThen(event.target.value)} />
+                <textarea required ref={area} style={{ ...styles.fieldBox, padding: '6px 8px', resize: 'none' }} value={then} placeholder={t('rulesThenPlaceholder')} onChange={event => setThen(event.target.value)} />
               </label>
               <div style={styles.field}>
                 <span style={styles.fieldLabel}>{t('rulesReads')}</span>
@@ -438,8 +464,14 @@ function EditorDialog({ rule, inUse, projects, t, busy, onCancel, onSave }: {
             <div style={styles.dialogFoot}>
               <span style={{ marginRight: 'auto', fontSize: 10.5, color: 'var(--dsw-alias-label-tertiary)' }}>{invalid}</span>
               <Button size="sm" variant="outline" onClick={onCancel}>{t('rulesCancel')}</Button>
-              <Button size="sm" variant="outline" disabled={busy || invalid.length > 0} onClick={() => submit('edit')}>{t('rulesSave')}</Button>
-              {inUse ? null : <Button size="sm" variant="primary" disabled={busy || invalid.length > 0} onClick={() => submit('approve')}>{t('rulesSaveApprove')}</Button>}
+              {create === true ? (
+                <Button size="sm" variant="primary" disabled={busy || invalid.length > 0} onClick={() => submit('add')}>{t('rulesCreate')}</Button>
+              ) : (
+                <>
+                  <Button size="sm" variant="outline" disabled={busy || invalid.length > 0} onClick={() => submit('edit')}>{t('rulesSave')}</Button>
+                  {inUse ? null : <Button size="sm" variant="primary" disabled={busy || invalid.length > 0} onClick={() => submit('approve')}>{t('rulesSaveApprove')}</Button>}
+                </>
+              )}
             </div>
           </div>
         </div>
@@ -523,6 +555,9 @@ export function RulesTab({ t, form }: { t: Translate; form?: ConfigPageForm | un
   const [busy, setBusy] = useState(false)
   const [toast, setToast] = useState<{ text: string; undo?: () => void } | undefined>(undefined)
   const [editing, setEditing] = useState<RuleView | undefined>(undefined)
+  const [creating, setCreating] = useState(false)
+  /** A rule just created sits at the top until this mount ends; a reload re-sorts it. */
+  const [pinned, setPinned] = useState<string | undefined>(undefined)
   const [workspaces, setWorkspaces] = useState<readonly string[]>([])
   const injectOn = form?.state?.value?.injectRules === true
 
@@ -588,7 +623,7 @@ export function RulesTab({ t, form }: { t: Translate; form?: ConfigPageForm | un
     })()
   }, [])
 
-  const apply = useCallback(async (change: Change, message: string, undo?: Change): Promise<void> => {
+  const apply = useCallback(async (change: Change, message: string, undo?: Change): Promise<string | undefined> => {
     setBusy(true)
     try {
       const response = await fetch(RULES_PATH, {
@@ -596,7 +631,7 @@ export function RulesTab({ t, form }: { t: Translate; form?: ConfigPageForm | un
         headers: { 'content-type': 'application/json', accept: 'application/json' },
         body: JSON.stringify(change),
       })
-      const payload = await response.json() as { ok?: boolean; snapshot?: RulesSnapshot; message?: string }
+      const payload = await response.json() as { ok?: boolean; snapshot?: RulesSnapshot; message?: string; savedRuleId?: string }
       if (payload.ok === true) {
         const fresh = await readSnapshot()
         const next = fresh ?? (payload.snapshot !== undefined && payload.snapshot.rules.length > 0 ? payload.snapshot : undefined)
@@ -607,7 +642,7 @@ export function RulesTab({ t, form }: { t: Translate; form?: ConfigPageForm | un
           setToast({ text: message, ...(undo === undefined ? {} : { undo: () => { void apply(undo, message) } }) })
         }
         window.setTimeout(() => setToast(undefined), 6000)
-        return
+        return payload.savedRuleId
       }
       setToast({ text: payload.message ?? t('rulesChangeFailed') })
       window.setTimeout(() => setToast(undefined), 6000)
@@ -618,6 +653,16 @@ export function RulesTab({ t, form }: { t: Translate; form?: ConfigPageForm | un
       setBusy(false)
     }
   }, [t, readSnapshot])
+
+  /** Create a rule, then hold it at the top of the approved list for this mount. */
+  const createRule = useCallback(async (action: 'edit' | 'approve' | 'add', rule: { scopeTier: string; scopeName: string; when: string; then: string }): Promise<void> => {
+    setCreating(false)
+    const savedId = await apply({ action, rule }, t('rulesCreated'))
+    if (savedId !== undefined) setPinned(savedId)
+    setInUseQuery('')
+    setInUseSearch(false)
+    inUseList.current?.scrollTo({ top: 0 })
+  }, [apply, t])
 
   const openFile = useCallback(async () => {
     try {
@@ -642,7 +687,11 @@ export function RulesTab({ t, form }: { t: Translate; form?: ConfigPageForm | un
   const byRequests = (a: RuleView, b: RuleView): number => b.timesSeen - a.timesSeen || a.latestDaysAgo - b.latestDaysAgo
   // A rule turned off is still approved: it stays in the in-use list, and only the
   // switch says whether it is on. Ignoring is the one action that moves a rule away.
-  const inUse = rules.filter(rule => rule.status === 'on' || rule.status === 'off').sort(byRequests)
+  const inUse = rules.filter(rule => rule.status === 'on' || rule.status === 'off').sort((a, b) => {
+    if (a.id === pinned) return -1
+    if (b.id === pinned) return 1
+    return byRequests(a, b)
+  })
   // The scopes the worker already knows come first, then every workspace it has seen, so
   // the editor offers names that actually resolve instead of free text.
   const projectNames = [...new Set([
@@ -709,6 +758,13 @@ export function RulesTab({ t, form }: { t: Translate; form?: ConfigPageForm | un
               </Button>
             </Tooltip>
           )}
+          {key === 'inUse' ? (
+            <Tooltip label={t('rulesNew')} side="top" portal delayMs={90}>
+              <Button size="sm" variant="ghost" aria-label={t('rulesNew')} onClick={() => setCreating(true)}>
+                <PlusIcon />
+              </Button>
+            </Tooltip>
+          ) : null}
           {open || edges.overflow ? (
             <Tooltip label={open ? t('rulesCollapse') : t('rulesExpand', { count: list.length })} side="top" portal delayMs={90}>
               <Button
@@ -796,6 +852,18 @@ export function RulesTab({ t, form }: { t: Translate; form?: ConfigPageForm | un
         {section('inUse', inUse, inUseOpen, setInUseOpen, t('rulesEmptyInUse'), true)}
         {section('suggest', suggested, suggestOpen, setSuggestOpen, t('rulesEmptySuggested'), false)}
       </div>
+
+      {creating ? (
+        <EditorDialog
+          create
+          inUse
+          projects={projectNames}
+          t={t}
+          busy={busy}
+          onCancel={() => setCreating(false)}
+          onSave={(action, rule) => { void createRule(action, rule) }}
+        />
+      ) : null}
 
       {editing !== undefined ? (
         <EditorDialog
