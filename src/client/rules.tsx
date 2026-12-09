@@ -90,6 +90,9 @@ const styles = {
     overflowY: 'auto',
     scrollbarWidth: 'none',
     scrollSnapType: 'y proximity',
+    // Moving a card to the top would otherwise make the browser keep the old card in
+    // view (scroll anchoring) and leave the list scrolled away from the new one.
+    overflowAnchor: 'none',
   } as const,
   listOpen: { overflowY: 'visible' } as const,
   /** Each edge fades into the card's own fill, so it works on dark surfaces too. */
@@ -661,8 +664,14 @@ export function RulesTab({ t, form }: { t: Translate; form?: ConfigPageForm | un
     if (savedId !== undefined) setPinned(savedId)
     setInUseQuery('')
     setInUseSearch(false)
-    inUseList.current?.scrollTo({ top: 0 })
   }, [apply, t])
+
+  // The pinned card only exists after the re-render, so scrolling here (rather than
+  // inside createRule) follows the commit instead of racing it.
+  useEffect(() => {
+    if (pinned === undefined) return
+    inUseList.current?.scrollTo({ top: 0 })
+  }, [pinned])
 
   const openFile = useCallback(async () => {
     try {
