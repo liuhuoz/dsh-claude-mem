@@ -46,6 +46,9 @@ const RULES_TIMEOUT_MS = 10_000
 /** Longest requirement the worker accepts; it re-checks the same bound when it saves. */
 const THEN_LIMIT = 600
 
+/** Longest project or situation name the worker accepts. */
+const SCOPE_NAME_LIMIT = 80
+
 type WireRequest = Parameters<WebRoute['handler']>[0]
 type WireResponse = Parameters<WebRoute['handler']>[1]
 
@@ -96,10 +99,12 @@ export function ruleChangeOf(raw: unknown): RuleChange | undefined {
   const then = text(rule.then)
   if (when === undefined || then === undefined || then.trim().length === 0) return undefined
   if (when.length > 300 || then.length > THEN_LIMIT) return undefined
+  const scopeName = text(rule.scopeName) ?? ''
+  if (scopeName.length > SCOPE_NAME_LIMIT) return undefined
   return {
     action: action as RuleAction,
     ...(ruleId === undefined ? {} : { ruleId }),
-    rule: { scopeTier, scopeName: text(rule.scopeName) ?? '', when, then },
+    rule: { scopeTier, scopeName, when, then },
   }
 }
 
