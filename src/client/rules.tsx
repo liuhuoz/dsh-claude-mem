@@ -54,6 +54,12 @@ const QUOTE_KEEP = 3
 /** Host route that writes a merge. */
 const MERGE_PATH = '/api/dsh-claude-mem/rules/merge'
 
+/** How long a plain confirmation stays, in milliseconds. */
+const TOAST_MS = 3_000
+
+/** A confirmation with an undo stays longer: there has to be time to change one's mind. */
+const TOAST_UNDO_MS = 6_000
+
 /** One change the worker accepts. */
 type Change = { action: string; ruleId?: string; rule?: { scopeTier: string; scopeName: string; when: string; then: string } }
 
@@ -160,7 +166,9 @@ const styles = {
     border: '1px solid var(--dsw-alias-border-l2)',
     borderRadius: 10,
   } as const,
-  toast: { position: 'fixed', left: '50%', bottom: 26, transform: 'translateX(-50%)', display: 'flex', alignItems: 'center', gap: 12, background: 'var(--dsw-alias-label-primary)', color: 'var(--dsw-alias-bg-layer-1)', fontSize: 12, padding: '8px 12px', borderRadius: 10, zIndex: 70 } as const,
+  // Absolute, not fixed: the toast is centred on the tab's own column, the same way
+  // dialogs are, instead of on the whole window with its sidebar.
+  toast: { position: 'absolute', left: '50%', bottom: 26, transform: 'translateX(-50%)', maxWidth: 'calc(100% - 32px)', display: 'flex', alignItems: 'center', gap: 12, background: 'var(--dsw-alias-label-primary)', color: 'var(--dsw-alias-bg-layer-1)', fontSize: 12, padding: '8px 12px', borderRadius: 10, zIndex: 70 } as const,
   cols: { flex: 1, minHeight: 0, display: 'grid', gridTemplateColumns: 'minmax(0, 1.85fr) minmax(300px, 1fr)' } as const,
   /** The create dialog carries the form alone, so it needs one full-width column. */
   colsSingle: { flex: 1, minHeight: 0, display: 'grid', gridTemplateColumns: 'minmax(0, 1fr)' } as const,
@@ -897,6 +905,31 @@ export function RulesTab({ t, form }: { t: Translate; form?: ConfigPageForm | un
     })()
   }, [])
 
+  /** The one live toast timer, so a new toast replaces the old one instead of racing it. */
+  const toastTimer = useRef<number | undefined>(undefined)
+
+  const hideToast = useCallback((): void => {
+    if (toastTimer.current !== undefined) {
+      window.clearTimeout(toastTimer.current)
+      toastTimer.current = undefined
+    }
+    setToast(undefined)
+  }, [])
+
+  /** Show one toast and arm its own timer; whatever was counting down stops first. */
+  const showToast = useCallback((text: string, undo?: () => void): void => {
+    if (toastTimer.current !== undefined) window.clearTimeout(toastTimer.current)
+    setToast(undo === undefined ? { text } : { text, undo })
+    toastTimer.current = window.setTimeout(() => {
+      toastTimer.current = undefined
+      setToast(undefined)
+    }, undo === undefined ? TOAST_MS : TOAST_UNDO_MS)
+  }, [])
+
+  useEffect(() => () => {
+    if (toastTimer.current !== undefined) window.clearTimeout(toastTimer.current)
+  }, [])
+
   const apply = useCallback(async (change: Change, message: string, undo?: Change): Promise<string | undefined> => {
     setBusy(true)
     try {
@@ -910,23 +943,20 @@ export function RulesTab({ t, form }: { t: Translate; form?: ConfigPageForm | un
         const fresh = await readSnapshot()
         const next = fresh ?? (payload.snapshot !== undefined && payload.snapshot.rules.length > 0 ? payload.snapshot : undefined)
         if (next === undefined) {
-          setToast({ text: t('rulesChangeFailed') })
+          showToast(t('rulesChangeFailed'))
         } else {
           setLoad({ kind: 'ready', snapshot: next })
-          setToast({ text: message, ...(undo === undefined ? {} : { undo: () => { void apply(undo, message) } }) })
+          showToast(message, undo === undefined ? undefined : () => { void apply(undo, message) })
         }
-        window.setTimeout(() => setToast(undefined), 6000)
         return payload.savedRuleId
       }
-      setToast({ text: payload.message ?? t('rulesChangeFailed') })
-      window.setTimeout(() => setToast(undefined), 6000)
+      showToast(payload.message ?? t('rulesChangeFailed'))
     } catch {
-      setToast({ text: t('rulesChangeFailed') })
-      window.setTimeout(() => setToast(undefined), 6000)
+      showToast(t('rulesChangeFailed'))
     } finally {
       setBusy(false)
     }
-  }, [t, readSnapshot])
+  }, [readSnapshot, showToast, t])
 
   /** Create a rule, then hold it at the top of the approved list for this mount. */
   const createRule = useCallback(async (action: 'edit' | 'approve' | 'add', rule: { scopeTier: string; scopeName: string; when: string; then: string }): Promise<void> => {
@@ -961,17 +991,16 @@ export function RulesTab({ t, form }: { t: Translate; form?: ConfigPageForm | un
         setInUseQuery('')
         setInUseSearch(false)
         setPinned(payload.savedRuleId)
-        setToast({ text: t('rulesMerged') })
+        showToast(t('rulesMerged'))
       } else {
-        setToast({ text: t('rulesMergeFailed') })
+        showToast(t('rulesMergeFailed'))
       }
     } catch {
-      setToast({ text: t('rulesMergeFailed') })
+      showToast(t('rulesMergeFailed'))
     } finally {
       setBusy(false)
-      window.setTimeout(() => setToast(undefined), 6000)
     }
-  }, [picked, readSnapshot, t])
+  }, [picked, readSnapshot, showToast, t])
 
   // The pinned card only exists after the re-render, so scrolling here (rather than
   // inside createRule) follows the commit instead of racing it.
@@ -1306,7 +1335,7 @@ export function RulesTab({ t, form }: { t: Translate; form?: ConfigPageForm | un
       {toast !== undefined ? (
         <div style={styles.toast}>
           <span>{toast.text}</span>
-          {toast.undo !== undefined ? <Button size="sm" variant="ghost" onClick={() => { toast.undo?.(); setToast(undefined) }}>{t('rulesUndo')}</Button> : null}
+          {toast.undo !== undefined ? <Button size="sm" variant="ghost" onClick={() => { toast.undo?.(); hideToast() }}>{t('rulesUndo')}</Button> : null}
         </div>
       ) : null}
     </div>
