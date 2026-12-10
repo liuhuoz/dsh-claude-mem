@@ -190,7 +190,6 @@ const styles = {
   quoteText: { margin: '3px 0 0', fontSize: 12.5, lineHeight: '19px' } as const,
   mergeBar: { display: 'flex', alignItems: 'center', gap: 8, margin: '4px 0 2px', padding: '8px 10px', border: '1px solid var(--dsw-alias-border-l2)', borderRadius: 10, background: 'var(--dsw-alias-bg-layer-1)' } as const,
   mergeBarText: { fontSize: 12, color: 'var(--dsw-alias-label-secondary)', marginRight: 'auto' } as const,
-  cardPicked: { borderColor: 'var(--dsw-alias-text-accent)', background: 'color-mix(in srgb, var(--dsw-alias-text-accent) 6%, var(--dsw-alias-bg-layer-1))' } as const,
   mergeSource: { padding: '8px 10px', background: 'var(--dsw-alias-bg-layer-3)', border: '1px solid var(--dsw-alias-border-l2)', borderRadius: 10 } as const,
   mergeHead: { margin: '14px 0 6px', fontSize: 11, fontWeight: 600, letterSpacing: '.04em', textTransform: 'uppercase', color: 'var(--dsw-alias-label-secondary)' } as const,
 } as const
@@ -315,15 +314,17 @@ function CheckMark({ checked }: { checked: boolean }): JSX.Element {
         height: 16,
         marginTop: 2,
         borderRadius: 5,
-        border: '1px solid ' + (checked ? 'var(--dsw-alias-text-accent)' : 'var(--dsw-alias-border-l4)'),
-        background: checked ? 'var(--dsw-alias-text-accent)' : 'transparent',
+        // The brand token, not a text token: the panel counts no "text accent", and an
+        // undefined var() voids the whole declaration, which hid the tick entirely.
+        border: '1px solid ' + (checked ? 'var(--dsw-alias-brand-primary)' : 'var(--dsw-alias-border-l4)'),
+        background: checked ? 'var(--dsw-alias-brand-primary)' : 'transparent',
         display: 'inline-flex',
         alignItems: 'center',
         justifyContent: 'center',
       }}
     >
       {checked ? (
-        <svg viewBox="0 0 12 12" width="10" height="10" fill="none" stroke="var(--dsw-alias-bg-layer-1)" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+        <svg viewBox="0 0 12 12" width="10" height="10" fill="none" stroke="var(--dsw-alias-label-primary-inverted)" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
           <path d="m2 6.2 2.6 2.6L10 3.4" />
         </svg>
       ) : null}
@@ -546,12 +547,22 @@ function RuleCard({ rule, inUse, enabled, t, busy, onOpen, onToggle, onDismiss, 
   /** Merge mode: the card picks itself instead of opening its actions. */
   select?: { readonly selected: boolean; readonly onToggle: () => void } | undefined
 }): JSX.Element {
+  const picked = select !== undefined && select.selected
   const strength = ruleStrength(rule.timesSeen, rule.latestDaysAgo)
   const strengthLabel = strength === 'strong' ? t('rulesStrengthStrong') : strength === 'steady' ? t('rulesStrengthSteady') : t('rulesStrengthLight')
   const ago = rule.latestDaysAgo === 0 ? t('rulesAgoToday') : rule.latestDaysAgo === 1 ? t('rulesAgoYesterday') : t('rulesAgoDays', { count: Math.round(rule.latestDaysAgo) })
   return (
     <article
-      style={{ ...styles.card, ...(select !== undefined && select.selected ? styles.cardPicked : {}), cursor: 'pointer' }}
+      style={{
+        ...styles.card,
+        // Both states name the same properties. A picked card used to override only
+        // `borderColor`, and clearing that longhand afterwards does not bring back the
+        // `border` shorthand's colour: the browser drops it to `currentColor`, so the
+        // card kept a dark edge after it was deselected or merge mode ended.
+        borderColor: picked ? 'var(--dsw-alias-brand-primary)' : 'var(--dsw-alias-border-l2)',
+        background: picked ? 'color-mix(in srgb, var(--dsw-alias-brand-primary) 6%, var(--dsw-alias-bg-layer-1))' : 'var(--dsw-alias-bg-layer-1)',
+        cursor: 'pointer',
+      }}
       onClick={select === undefined ? onOpen : select.onToggle}
     >
       <div style={styles.top}>
