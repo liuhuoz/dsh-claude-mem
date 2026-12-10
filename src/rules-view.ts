@@ -4,8 +4,8 @@
  * claude-mem publishes rules inside its work-view overview (`model.rules`); the
  * browser half cannot read that response itself, and it does not need the other
  * ninety percent of the payload. This module owns the projection, the evidence
- * strength claude-mem uses, and nothing else: no Node built-ins, so the client
- * bundle can carry it unchanged.
+ * strength claude-mem uses, the evidence walk a merge offers, and nothing else:
+ * no Node built-ins, so the client bundle can carry it unchanged.
  * @module dsh-claude-mem/rules-view
  */
 
@@ -215,3 +215,100 @@ export function parseRulesSnapshot(raw: unknown, now = Date.now()): RulesSnapsho
     fetchedAt: now,
   }
 }
+
+/** How many generations above the selected rules the evidence walk may climb. */
+export const EVIDENCE_MAX_DEPTH = 3
+
+/** How many distinct quotes one merge offers as evidence. */
+export const EVIDENCE_LIMIT = 12
+
+/** One distinct quote offered as evidence for a merge. */
+export interface RuleEvidence {
+  readonly quote: string
+  readonly at: string
+  /** The same moment as `at`, in ISO form: what ordering compares. */
+  readonly atIso?: string
+  readonly kind: string
+  /** True when the quote came from a rule the selection replaced, not from the selection itself. */
+  readonly fromAncestor: boolean
+}
+
+function quotedAt(quote: RuleQuote): number {
+  const parsed = quote.atIso === undefined ? Number.NaN : Date.parse(quote.atIso)
+  return Number.isFinite(parsed) ? parsed : 0
+}
+
+/**
+ * Collect the distinct quotes behind a selection of rules.
+ *
+ * A merged rule inherits the evidence of every rule it replaces, so the walk
+ * follows `replacedBy` backwards: the selected rules are the first layer, then
+ * the rules that named them as their replacement, and so on. Each layer is read
+ * newest-first and stops as soon as `limit` distinct quotes are in hand or
+ * `maxDepth` generations have been walked; a shared `visited` set keeps a
+ * corrupt cycle from looping. Only quotes are inherited — a superseded rule's
+ * own `when`/`then` stays out, so a requirement the owner already edited away
+ * cannot come back through the chain.
+ * @param rules - every rule in the snapshot, replaced ones included.
+ * @param sourceIds - the rules the merge was started from.
+ * @param maxDepth - how many generations above the selection to walk.
+ * @param limit - the most distinct quotes to return.
+ * @returns the quotes, each once, parents marked with `fromAncestor`.
+ */
+export function collectRuleEvidence(
+  rules: readonly RuleView[],
+  sourceIds: readonly string[],
+  maxDepth = EVIDENCE_MAX_DEPTH,
+  limit = EVIDENCE_LIMIT,
+): RuleEvidence[] {
+  const byId = new Map(rules.map(rule => [rule.id, rule]))
+  // A rule's replacement names it as replaced, so the edge points from the older
+  // rule to the newer one and the walk follows it the other way.
+  const ancestors = new Map<string, RuleView[]>()
+  for (const rule of rules) {
+    const target = rule.replacedBy
+    if (target === undefined || target.length === 0) continue
+    const list = ancestors.get(target)
+    if (list === undefined) ancestors.set(target, [rule])
+    else list.push(rule)
+  }
+  const evidence: RuleEvidence[] = []
+  const seen = new Set<string>()
+  const visited = new Set<string>()
+  let layer: RuleView[] = []
+  for (const id of sourceIds) {
+    const rule = byId.get(id)
+    if (rule === undefined || visited.has(rule.id)) continue
+    visited.add(rule.id)
+    layer.push(rule)
+  }
+  for (let depth = 0; depth <= maxDepth && layer.length > 0; depth += 1) {
+    const quotes: RuleQuote[] = []
+    for (const rule of layer) quotes.push(...rule.quotes)
+    quotes.sort((a, b) => quotedAt(b) - quotedAt(a))
+    for (const quote of quotes) {
+      const key = quote.quote.trim()
+      if (key.length === 0 || seen.has(key)) continue
+      seen.add(key)
+      evidence.push({
+        quote: quote.quote,
+        at: quote.at,
+        kind: quote.kind,
+        fromAncestor: depth > 0,
+        ...(quote.atIso === undefined ? {} : { atIso: quote.atIso }),
+      })
+      if (evidence.length >= limit) return evidence
+    }
+    const next: RuleView[] = []
+    for (const rule of layer) {
+      for (const ancestor of ancestors.get(rule.id) ?? []) {
+        if (visited.has(ancestor.id)) continue
+        visited.add(ancestor.id)
+        next.push(ancestor)
+      }
+    }
+    layer = next
+  }
+  return evidence
+}
+

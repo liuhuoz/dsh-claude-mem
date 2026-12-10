@@ -1,5 +1,12 @@
 import { describe, expect, it } from 'vitest'
-import { parseRulesSnapshot, ruleScore, ruleStrength } from '../src/rules-view.ts'
+import {
+  collectRuleEvidence,
+  parseRulesSnapshot,
+  ruleScore,
+  ruleStrength,
+  type RuleQuote,
+  type RuleView,
+} from '../src/rules-view.ts'
 
 const payload = {
   model: {
@@ -93,5 +100,82 @@ describe('parseRulesSnapshot', () => {
     expect(parseRulesSnapshot({ model: { requests: [] } })).toBeUndefined()
     expect(parseRulesSnapshot(null)).toBeUndefined()
     expect(parseRulesSnapshot('nope')).toBeUndefined()
+  })
+})
+
+function quote(text: string, at = 'Dec 1, 1:00 pm', atIso?: string): RuleQuote {
+  return { quote: text, at, kind: 'directive', ...(atIso === undefined ? {} : { atIso }) }
+}
+
+function rule(id: string, quotes: readonly RuleQuote[], replacedBy?: string): RuleView {
+  return {
+    id,
+    then: 'x',
+    when: '',
+    scopeTier: 'everywhere',
+    scopeName: '',
+    status: 'on',
+    setBy: 'approved',
+    kind: 'directive',
+    source: 'request-progress',
+    timesSeen: 1,
+    latestDaysAgo: 0,
+    latestAt: 'Dec 1',
+    quotes,
+    quotesOmitted: 0,
+    ...(replacedBy === undefined ? {} : { replacedBy }),
+  }
+}
+
+describe('collectRuleEvidence', () => {
+  it('reads the selection newest first and keeps one copy of a repeated quote', () => {
+    const rules = [
+      rule('pref_a', [quote('older', 'Dec 1, 1:00 pm', '2026-12-01T05:00:00.000Z')]),
+      rule('pref_b', [
+        quote('newer', 'Dec 5, 1:00 pm', '2026-12-05T05:00:00.000Z'),
+        quote('older', 'Dec 2, 1:00 pm', '2026-12-02T05:00:00.000Z'),
+      ]),
+    ]
+    const evidence = collectRuleEvidence(rules, ['pref_a', 'pref_b'])
+    expect(evidence.map(item => item.quote)).toEqual(['newer', 'older'])
+    expect(evidence.every(item => item.fromAncestor)).toBe(false)
+  })
+
+  it('climbs to the rules the selection replaced and marks their evidence', () => {
+    const rules = [
+      rule('pref_new', [quote('current', 'Dec 5, 1:00 pm', '2026-12-05T05:00:00.000Z')]),
+      rule('pref_old', [quote('superseded', 'Dec 1, 1:00 pm', '2026-12-01T05:00:00.000Z')], 'pref_new'),
+    ]
+    const evidence = collectRuleEvidence(rules, ['pref_new'])
+    expect(evidence.map(item => [item.quote, item.fromAncestor])).toEqual([['current', false], ['superseded', true]])
+  })
+
+  it('walks at most three generations above the selection', () => {
+    const rules = [
+      rule('gen0', [quote('e0')]),
+      rule('gen1', [quote('e1')], 'gen0'),
+      rule('gen2', [quote('e2')], 'gen1'),
+      rule('gen3', [quote('e3')], 'gen2'),
+      rule('gen4', [quote('e4')], 'gen3'),
+    ]
+    const evidence = collectRuleEvidence(rules, ['gen0'])
+    expect(evidence.map(item => item.quote)).toEqual(['e0', 'e1', 'e2', 'e3'])
+  })
+
+  it('stops at twelve distinct quotes', () => {
+    const many = Array.from({ length: 20 }, (_, index) => quote('q' + index, 'Dec 1', '2026-12-0' + ((index % 9) + 1) + 'T05:00:00.000Z'))
+    const evidence = collectRuleEvidence([rule('pref_a', many)], ['pref_a'])
+    expect(evidence).toHaveLength(12)
+  })
+
+  it('does not loop on a cycle in the chain', () => {
+    const rules = [rule('pref_a', [quote('a')], 'pref_b'), rule('pref_b', [quote('b')], 'pref_a')]
+    const evidence = collectRuleEvidence(rules, ['pref_a'])
+    expect(evidence.map(item => item.quote)).toEqual(['a', 'b'])
+  })
+
+  it('ignores ids that are not in the snapshot and can return nothing', () => {
+    expect(collectRuleEvidence([], ['missing'])).toEqual([])
+    expect(collectRuleEvidence([rule('pref_a', [quote('  ')])], ['pref_a'])).toEqual([])
   })
 })
