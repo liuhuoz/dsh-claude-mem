@@ -17,7 +17,12 @@ const payload = {
         timesSeen: 9,
         latestDaysAgo: 2,
         latestAt: 'Dec 5',
-        quotes: [{ quote: '先出方案', at: 'Dec 5, 1:00 pm', kind: 'directive' }, { quote: '' }],
+        latestAtIso: '2026-12-05T05:00:00.000Z',
+        replacedBy: { ruleId: 'pref_0', at: 'Dec 1, 2:00 pm', atIso: '2026-12-01T06:00:00.000Z' },
+        quotes: [
+          { quote: '先出方案', at: 'Dec 5, 1:00 pm', atIso: '2026-12-05T05:00:00.000Z', kind: 'directive' },
+          { quote: '' },
+        ],
         quotesOmitted: 2,
       },
       { id: 'bad', then: '' },
@@ -57,6 +62,25 @@ describe('parseRulesSnapshot', () => {
     expect(snapshot?.rulesFile?.approvedCount).toBe(1)
     expect(snapshot?.rulesLearning?.newSuggestions).toBe(29)
     expect(snapshot?.fetchedAt).toBe(1_000)
+  })
+
+  it('carries the ISO timestamps and the replacement pointer', () => {
+    const rule = parseRulesSnapshot(payload, 1_000)?.rules[0]
+    expect(rule?.latestAtIso).toBe('2026-12-05T05:00:00.000Z')
+    expect(rule?.replacedBy).toBe('pref_0')
+    expect(rule?.quotes[0]?.atIso).toBe('2026-12-05T05:00:00.000Z')
+  })
+
+  it('accepts a replacement pointer that arrives as a bare id', () => {
+    const snapshot = parseRulesSnapshot({ rules: [{ id: 'pref_2', then: 'x', replacedBy: 'pref_3' }] }, 1)
+    expect(snapshot?.rules[0]?.replacedBy).toBe('pref_3')
+  })
+
+  it('leaves the optional fields off when the worker does not send them', () => {
+    const rule = parseRulesSnapshot({ rules: [{ id: 'pref_2', then: 'x', quotes: [{ quote: 'q', at: 'Dec 1', kind: 'directive' }] }] }, 1)?.rules[0]
+    expect(rule?.latestAtIso).toBeUndefined()
+    expect(rule?.replacedBy).toBeUndefined()
+    expect(rule?.quotes[0]?.atIso).toBeUndefined()
   })
 
   it('accepts a flat payload from earlier workers', () => {

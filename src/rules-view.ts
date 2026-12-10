@@ -16,6 +16,8 @@ export type RuleStrength = 'strong' | 'steady' | 'light'
 export interface RuleQuote {
   readonly quote: string
   readonly at: string
+  /** The same moment as `at`, in ISO form: what ordering compares. */
+  readonly atIso?: string
   readonly kind: string
 }
 
@@ -33,6 +35,10 @@ export interface RuleView {
   readonly timesSeen: number
   readonly latestDaysAgo: number
   readonly latestAt: string
+  /** The same moment as `latestAt`, in ISO form. */
+  readonly latestAtIso?: string
+  /** The rule that replaced this one, when the chain has moved on. */
+  readonly replacedBy?: string
   readonly quotes: readonly RuleQuote[]
   readonly quotesOmitted: number
 }
@@ -95,7 +101,8 @@ function quotesOf(value: unknown): RuleQuote[] {
     const item = record(entry)
     const quote = text(item?.quote)
     if (quote.length === 0) continue
-    out.push({ quote, at: text(item?.at), kind: text(item?.kind) })
+    const atIso = text(item?.atIso)
+    out.push({ quote, at: text(item?.at), kind: text(item?.kind), ...(atIso.length === 0 ? {} : { atIso }) })
   }
   return out
 }
@@ -127,6 +134,9 @@ function ruleOf(value: unknown): RuleView | undefined {
   const then = text(item.then)
   if (id.length === 0 || then.length === 0) return undefined
   const scopeName = text(item.scopeName)
+  const latestAtIso = text(item.latestAtIso)
+  // The worker publishes { ruleId }, but an earlier release may send the bare id.
+  const replacedBy = typeof item.replacedBy === 'string' ? item.replacedBy : text(record(item.replacedBy)?.ruleId)
   return {
     id,
     then,
@@ -140,6 +150,8 @@ function ruleOf(value: unknown): RuleView | undefined {
     timesSeen: count(item.timesSeen),
     latestDaysAgo: count(item.latestDaysAgo),
     latestAt: text(item.latestAt),
+    ...(latestAtIso.length === 0 ? {} : { latestAtIso }),
+    ...(replacedBy === undefined || replacedBy.length === 0 ? {} : { replacedBy }),
     quotes: quotesOf(item.quotes),
     quotesOmitted: count(item.quotesOmitted),
   }
