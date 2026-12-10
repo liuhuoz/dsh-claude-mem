@@ -4,7 +4,9 @@
  * The page cannot reach the worker (its origin is refused) and cannot read the
  * generated file (it runs in the renderer), so the host process owns both: one
  * read of the worker's snapshot, one read of `MY-RULES.md`, one workspace list,
- * and one write that forwards a rule change to the worker.
+ * one write that forwards a rule change to the worker, and one write that merges
+ * several rules at once — the only change the worker cannot make one rule at a
+ * time.
  *
  * The write happens on this loopback route, and the worker itself re-checks that
  * a change comes from the local viewer, so the bridge adds no privilege of its
@@ -16,6 +18,7 @@ import { readFile, stat } from 'node:fs/promises'
 import type { Context } from '@deepseek-ai/cordis'
 import { admissionRejection, type WebRoute } from './bridge.js'
 import { myRulesPath } from './rules.js'
+import { applyMerge, mergeRequestOf, RuleTooLongError, type MergeConflict, type MergeOutcome, type MergeRequest } from './rules-merge.js'
 import { parseRulesSnapshot, type RulesSnapshot } from './rules-view.js'
 
 /** One same-origin endpoint: read the rules snapshot. */
@@ -26,6 +29,9 @@ export const RULES_FILE_BRIDGE_PATH = '/api/dsh-claude-mem/rules-file'
 
 /** One same-origin endpoint: the workspaces a rule can be scoped to. */
 export const WORKSPACES_BRIDGE_PATH = '/api/dsh-claude-mem/workspaces'
+
+/** One same-origin endpoint: merge several rules into one. */
+export const RULES_MERGE_BRIDGE_PATH = '/api/dsh-claude-mem/rules/merge'
 
 /** The actions claude-mem's /api/work-view/rules accepts. */
 export const RULE_ACTIONS = ['approve', 'edit', 'turn-off', 'turn-on', 'dismiss', 'add', 'replace', 'restore-suggestion'] as const
@@ -192,6 +198,56 @@ async function forwardChange(baseUrl: string, change: RuleChange, signal: AbortS
   return { ok: true, status: 200, ...(snapshot === undefined ? {} : { snapshot }), ...(savedRuleId === undefined ? {} : { savedRuleId }) }
 }
 
+/** One route answer: the status to send and the body that goes with it. */
+export interface MergeAnswer {
+  readonly status: number
+  readonly body: Record<string, unknown>
+}
+
+/**
+ * Run one merge request and turn its outcome into an answer.
+ *
+ * The worker never sees this write, so the route reports the same ways a save
+ * does: 400 for a body it cannot use, 409 for a rule that moved under the
+ * selection, 200 for a merge that landed, and 502 when the database itself is
+ * out of reach — an old host without `node:sqlite`, or a lock that outlasted
+ * the timeout.
+ * @param raw - the parsed request body.
+ * @param apply - how to write the merge; injectable so the answer can be tested.
+ * @returns the status and body to send.
+ */
+export async function mergeOutcomeOf(
+  raw: unknown,
+  apply: (request: MergeRequest) => Promise<MergeOutcome | MergeConflict> = applyMerge,
+): Promise<MergeAnswer> {
+  const parsed = mergeRequestOf(raw)
+  if (!parsed.ok) return { status: 400, body: { ok: false, code: 'invalid', field: parsed.problem } }
+  let outcome: MergeOutcome | MergeConflict
+  try {
+    outcome = await apply(parsed.request)
+  } catch (error) {
+    if (error instanceof RuleTooLongError) return { status: 400, body: { ok: false, code: 'invalid', field: 'rule' } }
+    return { status: 502, body: { ok: false, code: 'unavailable' } }
+  }
+  if ('ok' in outcome) {
+    return { status: 409, body: { ok: false, code: 'conflict', reason: outcome.reason, ruleId: outcome.ruleId } }
+  }
+  return { status: 200, body: { ok: true, status: 200, savedRuleId: outcome.savedRuleId, approvedCount: outcome.approvedCount } }
+}
+
+/** Ask the worker for its snapshot, best effort: the page reloads it either way. */
+async function snapshotOrUndefined(baseUrl: string): Promise<RulesSnapshot | undefined> {
+  const controller = new AbortController()
+  const timer = setTimeout(() => controller.abort(), 3_000)
+  try {
+    return await fetchSnapshot(baseUrl, controller.signal)
+  } catch {
+    return undefined
+  } finally {
+    clearTimeout(timer)
+  }
+}
+
 /**
  * Register the routes the My Rules tab uses.
  * @param ctx - the plugin's host context.
@@ -255,6 +311,19 @@ export function registerRulesBridge(ctx: Context, baseUrl: () => string): void {
         register(RULES_FILE_BRIDGE_PATH, async (req, res) => {
           if (!guard(req, res)) return
           writeJson(res, 200, await readRulesFile())
+        }),
+        register(RULES_MERGE_BRIDGE_PATH, async (req, res) => {
+          if (!guard(req, res)) return
+          if (methodOf(req) !== 'POST') {
+            writeJson(res, 405, { ok: false, code: 'method' })
+            return
+          }
+          const answer = await mergeOutcomeOf(await readJsonBody(req, 32 * 1024))
+          if (answer.status === 200) {
+            const snapshot = await snapshotOrUndefined(baseUrl())
+            if (snapshot !== undefined) answer.body.snapshot = snapshot
+          }
+          writeJson(res, answer.status, answer.body)
         }),
         register(WORKSPACES_BRIDGE_PATH, async (req, res) => {
           if (!guard(req, res)) return
