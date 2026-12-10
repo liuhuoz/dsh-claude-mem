@@ -43,8 +43,8 @@ export interface RuleChange {
 /** How long one worker read may take before the route answers unavailable. */
 const RULES_TIMEOUT_MS = 10_000
 
-/** Longest requirement the worker keeps; anything longer would be silently truncated in the file. */
-const THEN_LIMIT = 200
+/** Longest requirement the worker accepts; it re-checks the same bound when it saves. */
+const THEN_LIMIT = 600
 
 type WireRequest = Parameters<WebRoute['handler']>[0]
 type WireResponse = Parameters<WebRoute['handler']>[1]

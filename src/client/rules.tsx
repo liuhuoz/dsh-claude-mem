@@ -42,8 +42,8 @@ function sameEdges(a: ListEdges, b: ListEdges): boolean {
   return a.top === b.top && a.bottom === b.bottom && a.overflow === b.overflow
 }
 
-/** How many characters of a rule's requirement the worker keeps when it renders the file. */
-const THEN_LIMIT = 200
+/** How many characters of a rule's requirement the worker accepts. */
+const THEN_LIMIT = 600
 
 /** One change the worker accepts. */
 type Change = { action: string; ruleId?: string; rule?: { scopeTier: string; scopeName: string; when: string; then: string } }
