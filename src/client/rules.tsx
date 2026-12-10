@@ -669,8 +669,6 @@ function MergeDialog({ all, sourceIds, projects, t, busy, onCancel, onConfirm }:
           : tier === 'situation' && situation.trim().length === 0
             ? t('rulesValidationSituation')
             : ''
-  const widest = sources.reduce((most, rule) => Math.max(most, rule.timesSeen), 0)
-
   const submit = (): void => {
     if (invalid.length > 0) return
     const quotes: { quote: string; atIso?: string }[] = []
@@ -793,9 +791,15 @@ function MergeDialog({ all, sourceIds, projects, t, busy, onCancel, onConfirm }:
             </div>
           </div>
           <div style={styles.dialogFoot}>
-            <span style={{ marginRight: 'auto', fontSize: 10.5, color: 'var(--dsw-alias-label-tertiary)' }}>{invalid.length > 0 ? invalid : t('rulesMergeSummary', { count: widest })}</span>
-            <Button size="sm" variant="outline" onClick={onCancel}>{t('rulesCancel')}</Button>
-            <Button size="sm" variant="primary" disabled={busy || invalid.length > 0} onClick={submit}>{t('rulesMergeConfirm')}</Button>
+            {invalid.length > 0 ? (
+              <span style={{ marginRight: 'auto', minWidth: 0, fontSize: 10.5, color: 'var(--dsw-alias-label-tertiary)' }}>{invalid}</span>
+            ) : null}
+            {/* The buttons never shrink: the message beside them may be long, and a
+                squeezed "确认合并" reads as two stacked characters. */}
+            <span style={{ display: 'flex', gap: 8, flex: 'none', marginLeft: 'auto' }}>
+              <Button size="sm" variant="outline" onClick={onCancel}>{t('rulesCancel')}</Button>
+              <Button size="sm" variant="primary" disabled={busy || invalid.length > 0} onClick={submit}>{t('rulesMergeConfirm')}</Button>
+            </span>
           </div>
         </div>
       </div>
