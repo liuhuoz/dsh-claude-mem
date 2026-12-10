@@ -188,7 +188,7 @@ const styles = {
   quoteAt: { fontSize: 11, color: 'var(--dsw-alias-label-tertiary)' } as const,
   quoteKind: { fontSize: 10.5, padding: '0 6px', borderRadius: 999, background: 'var(--dsw-alias-interactive-bg-hover)', color: 'var(--dsw-alias-label-secondary)', marginLeft: 6 } as const,
   quoteText: { margin: '3px 0 0', fontSize: 12.5, lineHeight: '19px' } as const,
-  mergeBar: { display: 'flex', alignItems: 'center', gap: 8, margin: '4px 0 2px', padding: '8px 10px', border: '1px solid var(--dsw-alias-border-l2)', borderRadius: 10, background: 'var(--dsw-alias-bg-layer-1)' } as const,
+  mergeBar: { display: 'flex', alignItems: 'center', gap: 8, padding: '8px 10px', border: '1px solid var(--dsw-alias-border-l2)', borderRadius: 10, background: 'var(--dsw-alias-bg-layer-1)' } as const,
   mergeBarText: { fontSize: 12, color: 'var(--dsw-alias-label-secondary)', marginRight: 'auto' } as const,
   mergeSource: { padding: '8px 10px', background: 'var(--dsw-alias-bg-layer-3)', border: '1px solid var(--dsw-alias-border-l2)', borderRadius: 10 } as const,
   mergeHead: { margin: '14px 0 6px', fontSize: 11, fontWeight: 600, letterSpacing: '.04em', textTransform: 'uppercase', color: 'var(--dsw-alias-label-secondary)' } as const,
@@ -1163,6 +1163,9 @@ export function RulesTab({ t, form }: { t: Translate; form?: ConfigPageForm | un
   return (
     <div style={styles.root}>
       <p style={styles.subtitle}>{t('rulesSubtitle')}</p>
+      {/* Merge mode trades the counters for the action bar below: the counts say
+          nothing about the merge itself, and the list gets the room instead. */}
+      {mergeMode ? null : (
       <div style={styles.stats}>
         <button type="button" style={{ ...styles.stat, ...styles.statClick }} onClick={() => void openFile()} title={t('rulesPreviewTitle')}>
           <div style={styles.statKey}>{t('rulesStatFile')}</div>
@@ -1187,15 +1190,18 @@ export function RulesTab({ t, form }: { t: Translate; form?: ConfigPageForm | un
           </div>
         </div>
       </div>
+      )}
+      {/* A sibling of the list, not its first row: a bar that scrolls away takes the
+          only way out of merge mode with it. */}
+      {mergeMode ? (
+        <div style={styles.mergeBar}>
+          <span style={styles.mergeBarText}>{t('rulesMergePicked', { count: picked.length })}</span>
+          <Button size="sm" variant="primary" disabled={busy || picked.length < 2} onClick={() => setMerging(true)}>{t('rulesMergeGo', { count: picked.length })}</Button>
+          <Button size="sm" variant="outline" disabled={busy || picked.length === 0} onClick={() => setPicked([])}>{t('rulesMergeClear')}</Button>
+          <Button size="sm" variant="ghost" onClick={() => { setMergeMode(false); setPicked([]) }}>{t('rulesMergeCancel')}</Button>
+        </div>
+      ) : null}
       <div style={styles.scroll}>
-        {mergeMode ? (
-          <div style={styles.mergeBar}>
-            <span style={styles.mergeBarText}>{t('rulesMergePicked', { count: picked.length })}</span>
-            <Button size="sm" variant="primary" disabled={busy || picked.length < 2} onClick={() => setMerging(true)}>{t('rulesMergeGo', { count: picked.length })}</Button>
-            <Button size="sm" variant="outline" disabled={busy || picked.length === 0} onClick={() => setPicked([])}>{t('rulesMergeClear')}</Button>
-            <Button size="sm" variant="ghost" onClick={() => { setMergeMode(false); setPicked([]) }}>{t('rulesMergeCancel')}</Button>
-          </div>
-        ) : null}
         {section('inUse', inUse, inUseOpen, setInUseOpen, t('rulesEmptyInUse'), true)}
         {section('suggest', suggested, suggestOpen, setSuggestOpen, t('rulesEmptySuggested'), false)}
       </div>
