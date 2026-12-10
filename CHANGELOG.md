@@ -2,6 +2,24 @@
 
 Fork of [Bleed00/dsh-claude-mem](https://github.com/Bleed00/dsh-claude-mem), starting from upstream 0.1.5.
 
+## 1.5.0
+
+### Added
+
+- A Rules tab in the panel over the rules claude-mem learns from past sessions: the approved rules in use, the suggestions waiting for a decision, and the ones already ignored. Each section searches from its header and expands in place, a rule lists the evidence behind it with its kind and its strength, and the tab shows whether the rules file is injected plus the generated file itself.
+- A rule is decided from its card — approved, ignored, put back, switched on or off — and edited in a dialog carrying the scope (everywhere, a project, or a named situation), the condition and the requirement. The dialog holds the bounds the worker enforces: an 80-character scope name, a 300-character condition and a 600-character requirement.
+- A rule is created from the approved section. The new card is held at the top of the list and scrolled into view, so the save is visible at the moment it lands.
+
+### Changed
+
+- The tab is named in each locale — 偏好规则 in Chinese, Rules in English — instead of the My Rules wording it carried before, and its cards, controls and dialogs are the panel's card system rather than a form of their own.
+- A request to open the panel on a tab now knows the Rules tab, so that tab can be opened directly instead of falling back to another one.
+
+### Fixed
+
+- A requirement of up to 600 characters is accepted again. The bridge and the editor cut at 200 — a misreading of the worker's own bound — so a longer rule was refused here with a 400 while the worker would have kept it, and the copy stating the limit said 200 too.
+- A scope name past the worker's 80 characters is refused in the bridge beside the other bounds, instead of reaching the worker and coming back with no field named.
+
 ## 1.4.1
 
 ### Added

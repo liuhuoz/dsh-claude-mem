@@ -15,6 +15,7 @@ import type { ConfigPageForm } from '@deepseek-ai/dsh-client-ui-plugin-manager/c
 import type { Overview } from '../overview-types.js'
 import { ClaudeMemIcon } from './icon.js'
 import { ClaudeMemPage } from './page.js'
+import { RulesTab } from './rules.js'
 import { Heatmap } from './heatmap.js'
 import { CompositionRing, NEUTRAL_COLOR, ProjectRanking, StackedBars, crossTotals, lastDays, projectColor, typeColor, windowTotals } from './breakdown.js'
 import type { Translate } from './messages.js'
@@ -29,6 +30,7 @@ const TABS: readonly { key: TabKey; label: (t: Translate) => string }[] = [
   { key: 'overview', label: (t) => t('tabOverview') },
   { key: 'trend', label: (t) => t('tabTrend') },
   { key: 'sessions', label: (t) => t('tabSessions') },
+  { key: 'rules', label: (t) => t('tabRules') },
   { key: 'settings', label: (t) => t('tabSettings') },
 ]
 
@@ -745,6 +747,7 @@ export function ClaudeMemTabs({ t, form }: { t: Translate; form?: ConfigPageForm
         {tab === 'overview' ? <OverviewTab t={t} /> : null}
         {tab === 'trend' ? <TrendTab t={t} /> : null}
         {tab === 'sessions' ? <SessionsTab t={t} /> : null}
+        {tab === 'rules' ? <RulesTab t={t} form={form} /> : null}
         {tab === 'settings' ? <ClaudeMemPage t={t} view="page" form={form} /> : null}
       </div>
     </div>

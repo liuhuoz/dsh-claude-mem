@@ -11,5 +11,5 @@
     "lib": ["es2024", "dom", "dom.iterable", "esnext.disposable"],
     "types": []
   },
-  "include": ["src/client", "src/probe.ts"]
+  "include": ["src/client", "src/probe.ts", "src/rules-view.ts"]
 }

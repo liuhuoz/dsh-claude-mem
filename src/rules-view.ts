@@ -1,0 +1,205 @@
+/**
+ * The My Rules snapshot the panel renders, projected from the worker's payload.
+ *
+ * claude-mem publishes rules inside its work-view overview (`model.rules`); the
+ * browser half cannot read that response itself, and it does not need the other
+ * ninety percent of the payload. This module owns the projection, the evidence
+ * strength claude-mem uses, and nothing else: no Node built-ins, so the client
+ * bundle can carry it unchanged.
+ * @module dsh-claude-mem/rules-view
+ */
+
+/** How strongly the evidence supports a suggestion. */
+export type RuleStrength = 'strong' | 'steady' | 'light'
+
+/** One quoted request that the learning run used as evidence. */
+export interface RuleQuote {
+  readonly quote: string
+  readonly at: string
+  readonly kind: string
+}
+
+/** One rule, flattened from the worker's record. */
+export interface RuleView {
+  readonly id: string
+  readonly then: string
+  readonly when: string
+  readonly scopeTier: 'everywhere' | 'project' | 'situation'
+  readonly scopeName: string
+  readonly status: string
+  readonly setBy: string
+  readonly kind: string
+  readonly source: string
+  readonly timesSeen: number
+  readonly latestDaysAgo: number
+  readonly latestAt: string
+  readonly quotes: readonly RuleQuote[]
+  readonly quotesOmitted: number
+}
+
+/** One scope a rule can sit in. */
+export interface RuleScopeView {
+  readonly id: string
+  readonly tier: 'everywhere' | 'project' | 'situation'
+  readonly name: string
+}
+
+/** The generated file's state, as the worker reports it. */
+export interface RulesFileView {
+  readonly path: string
+  readonly approvedCount: number
+  readonly loadedInClaudeCode: boolean
+}
+
+/** Counters from the last learning run. */
+export interface RulesLearningView {
+  readonly preferencesFound: number
+  readonly newSuggestions: number
+  readonly reviewsRead: number
+}
+
+/** Everything one tab render needs. */
+export interface RulesSnapshot {
+  readonly rules: readonly RuleView[]
+  readonly ruleScopes: readonly RuleScopeView[]
+  readonly rulesFile: RulesFileView | null
+  readonly rulesLearning: RulesLearningView | null
+  readonly fetchedAt: number
+}
+
+/** The tiers a rule can belong to, in the order the file groups them. */
+export const RULE_TIERS = ['everywhere', 'project', 'situation'] as const
+
+function record(value: unknown): Record<string, unknown> | undefined {
+  return value !== null && typeof value === 'object' && !Array.isArray(value) ? value as Record<string, unknown> : undefined
+}
+
+function text(value: unknown): string {
+  return typeof value === 'string' ? value : ''
+}
+
+function count(value: unknown): number {
+  return typeof value === 'number' && Number.isFinite(value) ? value : 0
+}
+
+function tierOf(scopeId: string, scopeName: string): 'everywhere' | 'project' | 'situation' {
+  const head = scopeId.split(':')[0]
+  if (head === 'project' || head === 'situation') return head
+  return scopeName.length > 0 && scopeName !== 'Everywhere' ? 'project' : 'everywhere'
+}
+
+function quotesOf(value: unknown): RuleQuote[] {
+  if (!Array.isArray(value)) return []
+  const out: RuleQuote[] = []
+  for (const entry of value) {
+    const item = record(entry)
+    const quote = text(item?.quote)
+    if (quote.length === 0) continue
+    out.push({ quote, at: text(item?.at), kind: text(item?.kind) })
+  }
+  return out
+}
+
+/**
+ * claude-mem's own evidence score: occurrences discounted by how long ago the
+ * newest one was, so four old hits weigh less than four recent ones.
+ */
+export function ruleScore(timesSeen: number, latestDaysAgo: number): number {
+  return timesSeen / (1 + Math.max(0, latestDaysAgo) / 7)
+}
+
+/**
+ * Bucket that score the way claude-mem does: three bars for strong evidence,
+ * two for steady, one for light.
+ */
+export function ruleStrength(timesSeen: number, latestDaysAgo: number): RuleStrength {
+  const score = ruleScore(timesSeen, latestDaysAgo)
+  if (score >= 4) return 'strong'
+  if (score >= 1.5) return 'steady'
+  return 'light'
+}
+
+/** Read one rule record, or undefined when it has no id or text to show. */
+function ruleOf(value: unknown): RuleView | undefined {
+  const item = record(value)
+  if (item === undefined) return undefined
+  const id = text(item.id)
+  const then = text(item.then)
+  if (id.length === 0 || then.length === 0) return undefined
+  const scopeName = text(item.scopeName)
+  return {
+    id,
+    then,
+    when: text(item.when),
+    scopeTier: tierOf(text(item.scopeId), scopeName),
+    scopeName: scopeName === 'Everywhere' ? '' : scopeName,
+    status: text(item.status),
+    setBy: text(item.setBy),
+    kind: text(item.kind),
+    source: text(item.source),
+    timesSeen: count(item.timesSeen),
+    latestDaysAgo: count(item.latestDaysAgo),
+    latestAt: text(item.latestAt),
+    quotes: quotesOf(item.quotes),
+    quotesOmitted: count(item.quotesOmitted),
+  }
+}
+
+function scopeOf(value: unknown): RuleScopeView | undefined {
+  const item = record(value)
+  const id = text(item?.id)
+  if (item === undefined || id.length === 0) return undefined
+  const tier = text(item.tier)
+  return {
+    id,
+    tier: tier === 'project' || tier === 'situation' ? tier : 'everywhere',
+    name: text(item.name),
+  }
+}
+
+function fileOf(value: unknown): RulesFileView | null {
+  const item = record(value)
+  if (item === undefined) return null
+  return {
+    path: text(item.path),
+    approvedCount: count(item.approvedCount),
+    loadedInClaudeCode: item.loadedInClaudeCode === true,
+  }
+}
+
+function learningOf(value: unknown): RulesLearningView | null {
+  const item = record(value)
+  if (item === undefined) return null
+  return {
+    preferencesFound: count(item.preferencesFound),
+    newSuggestions: count(item.newSuggestions),
+    reviewsRead: count(item.reviewsRead),
+  }
+}
+
+/**
+ * Project the worker's overview into the tab's snapshot.
+ *
+ * Both shapes are accepted: the payload claude-mem 17.2.x sends nests the data
+ * under `model`, while earlier releases put it at the top level. A payload with
+ * no rules array is not a snapshot — the caller reports that as an unavailable
+ * worker rather than an empty list.
+ * @param raw - the worker's JSON response.
+ * @param now - the fetch time recorded on the snapshot.
+ * @returns the snapshot, or undefined when the payload is not one.
+ */
+export function parseRulesSnapshot(raw: unknown, now = Date.now()): RulesSnapshot | undefined {
+  const outer = record(raw)
+  if (outer === undefined) return undefined
+  const model = record(outer.model) ?? outer
+  const rules = model.rules
+  if (!Array.isArray(rules)) return undefined
+  const scopes = Array.isArray(model.ruleScopes) ? model.ruleScopes : []
+  return {
+    rules: rules.map(ruleOf).filter((rule): rule is RuleView => rule !== undefined),
+    ruleScopes: scopes.map(scopeOf).filter((scope): scope is RuleScopeView => scope !== undefined),
+    rulesFile: fileOf(model.rulesFile),
+    rulesLearning: learningOf(model.rulesLearning),
+    fetchedAt: now,
+  }
+}

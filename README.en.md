@@ -21,9 +21,10 @@ English · [中文](README.md)
 
 ## What's new
 
-- **My Rules injection** (v1.4.0): a settings switch, off by default. When it is on, the rules approved on claude-mem's My Rules page are read from `MY-RULES.md` and prepended to each session's initial memory block, matching what Claude Code sees through its `@` import; DSH does not interpret `@`, so the plugin reads the same file.
-- **Allowlists as pills** (v1.4.0): the observed-tool allowlist and the file-context tool list are removable pills instead of one comma-separated line; names longer than 16 characters are shortened with the full name on hover, the comma field stays as the add entry, and an empty field still means the built-in default list.
-- **Read-only memory mode** (v1.3.0): a session still reads project memory but writes none of it back; where its control appears is up to the settings page, and `/mem-readonly` switches it directly.
+- **Rules tab** (v1.5.0): the rules claude-mem learned, in approved, suggested and ignored sections — search, create, edit, switch on or off, approve or ignore, and preview `MY-RULES.md`.
+- **Rules injection at session start** (v1.4.0): the approved `MY-RULES.md` is prepended to each session's initial memory block; off by default.
+- **Allowlists item by item** (v1.4.0): the observed-tool and file-context lists are pills you remove one at a time; the field adds entries, an empty one uses the default list.
+- **Read-only memory mode** (v1.3.0): a session reads memory but writes none of it back; pick where the control sits in the settings, or use `/mem-readonly`.
 
 ## Install
 
@@ -62,26 +63,27 @@ The entry is off by default: turning on **Sidebar entry** in the settings puts a
 | Tab | What it shows |
 |---|---|
 | Overview | Worker status, the five totals, token savings and the most recent observations. |
-| Trend | Daily stacked bars, a twelve-week heatmap, composition rings and the project ranking, filterable by type or project. |
+| Distribution | Daily stacked bars, a twelve-week heatmap, composition rings and the project ranking, filterable by type or project. |
 | Sessions | The newest context injection plus the sessions that produced summaries. |
+| Rules | The rules claude-mem learned: approved, suggested and ignored — search, create, edit, turn on or off, approve or ignore, and a preview of the generated `MY-RULES.md`. |
 | Settings | The configuration below. |
 
 <table>
   <tr>
     <td><img src="docs/screenshots/overview.png" width="256" alt="Overview"></td>
-    <td><img src="docs/screenshots/trend.png" width="256" alt="Trend"></td>
+    <td><img src="docs/screenshots/trend.png" width="256" alt="Distribution"></td>
     <td><img src="docs/screenshots/settings.png" width="256" alt="Settings"></td>
   </tr>
   <tr>
     <td align="center"><sub>Overview</sub></td>
-    <td align="center"><sub>Trend</sub></td>
+    <td align="center"><sub>Distribution</sub></td>
     <td align="center"><sub>Settings</sub></td>
   </tr>
 </table>
 
 ## Settings
 
-Everything lives in the plugin's own page: **Plugins → dsh-claude-mem → Configure**.
+Everything lives in the plugin's own page: **Plugins → dsh-claude-mem → Configure**. The quick settings card on the Plugins page repeats three of them — the worker address with its test, the worker auto-start and the sidebar entry — and opens the full page from there.
 
 | Setting | What it controls |
 |---|---|
@@ -91,6 +93,7 @@ Everything lives in the plugin's own page: **Plugins → dsh-claude-mem → Conf
 | Record tool calls as memory | Tool results are kept as searchable memories. |
 | Write a session summary when a turn ends | claude-mem summarizes the turn each time a turn ends. |
 | Keep to-do lists and work state across sessions | Keeps to-do lists and work progress the next session picks up. Turning it off only removes that ability; the rest of memory is unaffected. |
+| Inject the rules file at session start | Prepends the rules claude-mem approved (`MY-RULES.md`) to each session's initial memory block. Off by default, and also switchable at the top of the Rules tab. |
 | Bring memory into file reads | Adds what memory already knows about the file you read. |
 | Refuse full reads of large files memory already covers | A large file memory already covers is no longer read whole; read it in slices. Off by default; a file the user names in the prompt always passes. |
 | File delegated runs under the session that started them | Work done by a delegated run is recorded under the session that started it, and archived when the run ends. |
@@ -99,5 +102,5 @@ Everything lives in the plugin's own page: **Plugins → dsh-claude-mem → Conf
 | Sidebar entry | Puts the panel behind a left-rail icon. With it off, **Plugins → dsh-claude-mem → Configure** still opens it (see Panel above). |
 | In-session control position | Where the read-only control appears inside a session: the composer tool row, the session header, the row under the composer, or Off (none of the three). Takes effect after saving. |
 | Show the control on the New Session page | Whether the control appears beside the New Session dropdowns. |
-| Observed tools | Only used while “Record tool calls as memory” is on. Comma-separated; leave empty for the built-in default list (advanced). |
-| File-context tools | Only used while “Bring memory into file reads” is on. Comma-separated; the default is `read`. `ops_bash` / `pwsh` are scanned for files and must be added explicitly; `grep` / `glob` are not supported yet. |
+| Observed tools | Only used while “Record tool calls as memory” is on. Each entry is a pill you remove on its own; the field adds entries, and an empty field means the built-in default list (advanced). |
+| File-context tools | Only used while “Bring memory into file reads” is on. Each entry is a pill you remove on its own; the default is `read`. `ops_bash` / `pwsh` are scanned for files and must be added explicitly; `grep` / `glob` are not supported yet. |

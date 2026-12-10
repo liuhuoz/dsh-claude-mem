@@ -26,6 +26,7 @@ import { memSearchSkill } from './skill.js'
 import { parseWorkerPid, resolveBaseUrl } from './endpoint.js'
 import { DEFAULT_FILE_CONTEXT_TOOLS, DEFAULT_TOOL_NAMES, resolveSettings, type LiveSettings } from './settings.js'
 import { registerHealthBridge, registerOverviewBridge } from './bridge.js'
+import { registerRulesBridge } from './rules-bridge.js'
 import { OPEN_MODE, attachMemoryMode, type MemoryMode } from './memory-mode.js'
 
 export const name = 'dsh-claude-mem'
@@ -146,6 +147,7 @@ export function apply(ctx: Context, config: unknown): void {
   applyMemoryHooks(ctx, worker, current, mode, liveAgents)
   registerHealthBridge(ctx)
   registerOverviewBridge(ctx, () => resolveBaseUrl(current().baseUrl, process.env.DSH_MEM_BASE_URL, publishedWorkerPort()))
+  registerRulesBridge(ctx, () => resolveBaseUrl(current().baseUrl, process.env.DSH_MEM_BASE_URL, publishedWorkerPort()))
 }
 
 function assertPositiveInteger(field: string, value: number): void {

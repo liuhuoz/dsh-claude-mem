@@ -9,7 +9,7 @@
  */
 
 /** The panel's tabs, in strip order. */
-export type PanelTab = 'overview' | 'trend' | 'sessions' | 'settings'
+export type PanelTab = 'overview' | 'trend' | 'sessions' | 'rules' | 'settings'
 
 /** A request waiting for a panel that is not mounted yet. */
 let pending: PanelTab | undefined
