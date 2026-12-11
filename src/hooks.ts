@@ -459,6 +459,22 @@ function memoryMessage(text: string): UserMessage {
   })
 }
 
+/** True when a queued message is a session-start/compaction memory block from this plugin. */
+export function isSessionContextMessage(message: UserMessage): boolean {
+  const kind = (message.source as { kind?: unknown } | undefined)?.kind
+  if (kind !== 'claude-mem') return false
+  const first = message.content[0]
+  if (first?.type === 'text' && first.text.startsWith(FILE_CONTEXT_MARKER)) return false
+  return true
+}
+
+function messageText(message: UserMessage): string {
+  return message.content
+    .filter((block): block is ContentBlock & { type: 'text' } => block.type === 'text')
+    .map(block => block.text)
+    .join('\n')
+}
+
 /** One injection whose lifecycle has not reached the transcript yet. */
 export type PendingInjection =
   | { readonly phase: 'fetching'; readonly at: number }
@@ -515,6 +531,45 @@ function debugLogger(ctx: Context): (message: string) => void {
 }
 
 /**
+ * Reconcile the session's durable `next-step` inbox with the newly rendered
+ * memory block so repeated resumes or restarts never stack duplicate copies.
+ * Returns the queued message id on success, or undefined when the target entry
+ * disappeared before replacement.
+ */
+function applyContextToInbox(
+  agent: Agent,
+  block: string,
+  debug: (message: string) => void,
+): string | undefined {
+  const inbox = agent.inbox
+  if (inbox === undefined) {
+    const message = memoryMessage(block)
+    agent.inject(message)
+    return message.id
+  }
+  const queued = inbox.nextStep.filter(isSessionContextMessage)
+  if (queued.length === 0) {
+    const message = memoryMessage(block)
+    agent.inject(message)
+    return message.id
+  }
+  const keep = queued[queued.length - 1]!
+  for (const extra of queued.slice(0, -1)) {
+    inbox.remove(extra.id)
+  }
+  if (messageText(keep) === block) {
+    debug(`context injection reused: ${keep.id} already queued with identical content`)
+    return keep.id
+  }
+  const fresh = memoryMessage(block)
+  if (inbox.replace(keep.id, fresh)) {
+    debug(`context injection refreshed in place: ${keep.id} -> ${fresh.id}`)
+    return fresh.id
+  }
+  return undefined
+}
+
+/**
  * Put the project's memory context into the conversation: the block claude-mem
  * renders for a session start. That block already opens with the project's open
  * work state ("Work state, still open: …") when there is one, so fetching the
@@ -532,6 +587,16 @@ export async function injectSessionContext(
   debug: (message: string) => void = () => {},
 ): Promise<void> {
   const sessionId = agent.session.id
+  // Drop a stale queued shadow if the harness already removed it from the
+  // durable inbox (for example after a manual cancel or delivery).
+  const existing = pending.get(sessionId)
+  if (
+    existing?.phase === 'queued' &&
+    agent.inbox !== undefined &&
+    !agent.inbox.nextStep.some(message => message.id === existing.id)
+  ) {
+    pending.delete(sessionId)
+  }
   // One in-flight copy per session: the trigger that got there first wins, and a
   // later one — compaction or session start, whoever fired it — steps aside,
   // because the fetch or queued copy is still active.
@@ -568,9 +633,8 @@ export async function injectSessionContext(
     const rules = settings.injectRules ? readMyRules() : undefined
     const block = rules === undefined ? text : text.length === 0 ? rules : `${rules}\n\n${text}`
     if (block.length === 0) return
-    const message = memoryMessage(block)
-    agent.inject(message)
-    rememberInjection(pending, sessionId, message.id)
+    const deliveredId = applyContextToInbox(agent, block, debug)
+    if (deliveredId !== undefined) rememberInjection(pending, sessionId, deliveredId)
   } finally {
     if (pending.get(sessionId) === slot) pending.delete(sessionId)
   }

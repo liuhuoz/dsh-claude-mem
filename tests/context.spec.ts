@@ -1,11 +1,13 @@
 import { describe, expect, it, vi } from 'vitest'
-import type { Agent } from '@deepseek-ai/dsh-agent'
-import type { UserMessage } from '@deepseek-ai/dsh-llm'
+import type { Agent, Inbox } from '@deepseek-ai/dsh-agent'
+import { createUserMessage, type UserMessage } from '@deepseek-ai/dsh-llm'
 import type { WorkerClient } from '../src/worker.ts'
 import type { LiveSettings } from '../src/settings.ts'
 import {
+  FILE_CONTEXT_MARKER,
   injectSessionContext,
   injectionPending,
+  isSessionContextMessage,
   PENDING_INJECTION_LEAK_MS,
   rememberInjection,
   settleInjection,
@@ -240,6 +242,143 @@ describe('in-flight injections', () => {
     release(BLOCK)
     await running
 
+    expect(inject).not.toHaveBeenCalled()
+    expect(pending.size).toBe(0)
+  })
+})
+
+function queuedMessage(text: string, sourceKind = 'claude-mem'): UserMessage {
+  return createUserMessage({
+    content: [{ type: 'text', text }],
+    source: { kind: sourceKind } as unknown as UserMessage['source'],
+  })
+}
+
+function fakeAgentWithInbox(initial: UserMessage[] = [], id = 'session-1', cwd = 'C:/work') {
+  const nextStep: UserMessage[] = [...initial]
+  const inject = vi.fn((message: UserMessage) => {
+    nextStep.push(message)
+  })
+  const remove = vi.fn((messageId: string) => {
+    const index = nextStep.findIndex(message => message.id === messageId)
+    if (index === -1) return false
+    nextStep.splice(index, 1)
+    return true
+  })
+  const replace = vi.fn((messageId: string, next: UserMessage) => {
+    const index = nextStep.findIndex(message => message.id === messageId)
+    if (index === -1) return false
+    nextStep[index] = next
+    return true
+  })
+  const inbox = {
+    get nextStep() {
+      return nextStep
+    },
+    nextTurn: [],
+    clear: vi.fn(() => {
+      nextStep.length = 0
+    }),
+    append: vi.fn(),
+    prepend: vi.fn(),
+    replace,
+    remove,
+    splice: vi.fn(),
+  } as unknown as Inbox
+  const agent = { session: { id, header: { cwd } }, inject, inbox } as unknown as Agent
+  return { agent, inject, remove, replace, nextStep }
+}
+
+describe('durable inbox reconciliation', () => {
+  it('identifies session context messages while ignoring file-context and other sources', () => {
+    expect(isSessionContextMessage(queuedMessage(BLOCK))).toBe(true)
+    expect(isSessionContextMessage(queuedMessage(`${FILE_CONTEXT_MARKER}\nsome notes`))).toBe(false)
+    expect(isSessionContextMessage(queuedMessage(BLOCK, 'user'))).toBe(false)
+  })
+
+  it('reuses an already-queued identical block without writing a duplicate or replacing it', async () => {
+    const existing = queuedMessage(BLOCK)
+    const { agent, inject, remove, replace, nextStep } = fakeAgentWithInbox([existing])
+    const pending = new Map<string, PendingInjection>()
+    const debug = vi.fn()
+
+    await injectSessionContext(fakeWorker(BLOCK), agent, settings(), pending, debug)
+
+    expect(inject).not.toHaveBeenCalled()
+    expect(replace).not.toHaveBeenCalled()
+    expect(remove).not.toHaveBeenCalled()
+    expect(nextStep).toEqual([existing])
+    expect(pending.get('session-1')).toMatchObject({ phase: 'queued', id: existing.id })
+    expect(String(debug.mock.calls[0]?.[0])).toContain('reused')
+  })
+
+  it('refreshes an already-queued block in place when the rendered context changed', async () => {
+    const stale = queuedMessage(`${BLOCK}\n2 9:05p ○ older`)
+    const updated = `${BLOCK}\n3 9:10p ○ newer`
+    const { agent, inject, remove, replace, nextStep } = fakeAgentWithInbox([stale])
+    const pending = new Map<string, PendingInjection>()
+    const debug = vi.fn()
+
+    await injectSessionContext(fakeWorker(updated), agent, settings(), pending, debug)
+
+    expect(inject).not.toHaveBeenCalled()
+    expect(remove).not.toHaveBeenCalled()
+    expect(replace).toHaveBeenCalledTimes(1)
+    expect(nextStep).toHaveLength(1)
+    expect(nextStep[0]?.id).not.toBe(stale.id)
+    expect(nextStep[0]?.content[0]).toEqual({ type: 'text', text: updated })
+    expect(pending.get('session-1')).toMatchObject({ phase: 'queued', id: nextStep[0]?.id })
+    expect(String(debug.mock.calls[0]?.[0])).toContain('refreshed in place')
+  })
+
+  it('collapses legacy stacked duplicates down to one refreshed entry while leaving other messages untouched', async () => {
+    const other = queuedMessage('user steer', 'user')
+    const fileCtx = queuedMessage(`${FILE_CONTEXT_MARKER}\nfile notes`)
+    const dup1 = queuedMessage('old-1')
+    const dup2 = queuedMessage('old-2')
+    const dup3 = queuedMessage('old-3')
+    const { agent, inject, remove, replace, nextStep } = fakeAgentWithInbox([other, dup1, fileCtx, dup2, dup3])
+    const pending = new Map<string, PendingInjection>()
+
+    await injectSessionContext(fakeWorker(BLOCK), agent, settings(), pending)
+
+    expect(inject).not.toHaveBeenCalled()
+    expect(remove).toHaveBeenCalledTimes(2)
+    expect(remove).toHaveBeenNthCalledWith(1, dup1.id)
+    expect(remove).toHaveBeenNthCalledWith(2, dup2.id)
+    expect(replace).toHaveBeenCalledTimes(1)
+    expect(replace.mock.calls[0]?.[0]).toBe(dup3.id)
+    expect(nextStep).toHaveLength(3)
+    expect(nextStep[0]).toBe(other)
+    expect(nextStep[1]).toBe(fileCtx)
+    expect(nextStep[2]?.content[0]).toEqual({ type: 'text', text: BLOCK })
+  })
+
+  it('clears a stale queued shadow when the durable inbox was emptied by cancel', async () => {
+    const { agent, inject, nextStep } = fakeAgentWithInbox([])
+    const pending = new Map<string, PendingInjection>()
+
+    await injectSessionContext(fakeWorker(BLOCK), agent, settings(), pending)
+    expect(inject).toHaveBeenCalledTimes(1)
+    expect(nextStep).toHaveLength(1)
+
+    // Simulate harness canceling pending next-step items without emitting user/message.
+    nextStep.length = 0
+
+    await injectSessionContext(fakeWorker(BLOCK), agent, settings(), pending)
+    expect(inject).toHaveBeenCalledTimes(2)
+    expect(nextStep).toHaveLength(1)
+  })
+
+  it('does not inject a second copy if replace reports the entry already left the inbox', async () => {
+    const stale = queuedMessage('stale')
+    const { agent, inject, replace } = fakeAgentWithInbox([stale])
+    replace.mockReturnValueOnce(false)
+    const pending = new Map<string, PendingInjection>()
+
+    await injectSessionContext(fakeWorker(BLOCK), agent, settings(), pending)
+
+    expect(replace).toHaveBeenCalledTimes(1)
     expect(inject).not.toHaveBeenCalled()
     expect(pending.size).toBe(0)
   })
