@@ -459,11 +459,10 @@ function memoryMessage(text: string): UserMessage {
   })
 }
 
-/** One accepted injection whose message has not reached the transcript yet. */
-export interface PendingInjection {
-  readonly id: string
-  readonly at: number
-}
+/** One injection whose lifecycle has not reached the transcript yet. */
+export type PendingInjection =
+  | { readonly phase: 'fetching'; readonly at: number }
+  | { readonly phase: 'queued'; readonly id: string; readonly at: number }
 
 /**
  * Upper bound for an accepted injection that never reports delivery. Delivery is
@@ -488,7 +487,7 @@ export function injectionPending(pending: Map<string, PendingInjection>, session
 
 /** Record an injection the harness accepted but has not delivered yet. */
 export function rememberInjection(pending: Map<string, PendingInjection>, sessionId: string, id: string, now = Date.now()): void {
-  pending.set(sessionId, { id, at: now })
+  pending.set(sessionId, { phase: 'queued', id, at: now })
 }
 
 /** End the in-flight state once its message reaches the transcript. */
@@ -499,7 +498,7 @@ export function settleInjection(
 ): boolean {
   if (event?.type !== 'user/message') return false
   const entry = pending.get(sessionId)
-  if (entry === undefined || event.data?.id !== entry.id) return false
+  if (entry === undefined || entry.phase !== 'queued' || event.data?.id !== entry.id) return false
   pending.delete(sessionId)
   return true
 }
@@ -535,16 +534,33 @@ export async function injectSessionContext(
   const sessionId = agent.session.id
   // One in-flight copy per session: the trigger that got there first wins, and a
   // later one — compaction or session start, whoever fired it — steps aside,
-  // because the queued copy is still going to be delivered.
+  // because the fetch or queued copy is still active.
   if (injectionPending(pending, sessionId)) {
-    debug(`context injection skipped: ${pending.get(sessionId)?.id ?? 'unknown'} is still in flight`)
+    const active = pending.get(sessionId)
+    const label = active?.phase === 'queued' ? active.id : 'fetch'
+    debug(`context injection skipped: ${label} is still in flight`)
     return
   }
   const project = projectName(agent, settings)
+  // Claim the session synchronously before awaiting so a concurrent trigger
+  // cannot enter the worker fetch window and double-inject.
+  const slot: PendingInjection = { phase: 'fetching', at: Date.now() }
+  pending.set(sessionId, slot)
   try {
-    // The session row is created by recordPrompt() carrying the real prompt
-    // text, so no placeholder "[media prompt]" row is written here.
-    const text = await worker.context({ projects: project, ...readPlatform(settings) })
+    let text: string
+    try {
+      // The session row is created by recordPrompt() carrying the real prompt
+      // text, so no placeholder "[media prompt]" row is written here.
+      text = await worker.context({ projects: project, ...readPlatform(settings) })
+    } catch {
+      // Best-effort: an unavailable worker must not block the first turn or the
+      // continued one. The worker being down surfaces through the mem_* tools.
+      ensureWorkerStarted(settings)
+      return
+    }
+    // A dispose (or reset) during the fetch drops our slot; never inject into
+    // a session that has already been torn down.
+    if (pending.get(sessionId) !== slot) return
     // Rules lead: they are standing constraints, and the timeline behind them is
     // long enough that a trailing block would read as an afterthought. The file
     // stays absent until a rule is approved, so an enabled switch costs nothing
@@ -555,10 +571,8 @@ export async function injectSessionContext(
     const message = memoryMessage(block)
     agent.inject(message)
     rememberInjection(pending, sessionId, message.id)
-  } catch {
-    // Best-effort: an unavailable worker must not block the first turn or the
-    // continued one. The worker being down surfaces through the mem_* tools.
-    ensureWorkerStarted(settings)
+  } finally {
+    if (pending.get(sessionId) === slot) pending.delete(sessionId)
   }
 }
 

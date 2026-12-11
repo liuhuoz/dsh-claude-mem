@@ -148,6 +148,24 @@ describe('injection wiring', () => {
       scope.restore()
     }
   })
+
+  it('aborts injection if agent/disposed fires while worker.context is still pending', async () => {
+    const { inject, context, emit } = harness()
+    let release!: (value: string) => void
+    context.mockImplementationOnce(
+      () => new Promise<string>(resolve => {
+        release = resolve
+      }),
+    )
+    const agent = fakeAgent(inject)
+
+    emit('agent/created', { agent })
+    emit('agent/disposed', { agent })
+    release(BLOCK)
+    await tick()
+
+    expect(inject).not.toHaveBeenCalled()
+  })
 })
 describe('read gate wiring', () => {
   const roots: string[] = []

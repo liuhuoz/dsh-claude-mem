@@ -170,4 +170,77 @@ describe('in-flight injections', () => {
     expect(injectionPending(pending, 'session-1', 1_000 + PENDING_INJECTION_LEAK_MS)).toBe(false)
     expect(pending.size).toBe(0)
   })
+
+  it('blocks a concurrent trigger while the first worker fetch is still awaiting', async () => {
+    let release!: (value: string) => void
+    const deferred = new Promise<string>(resolve => {
+      release = resolve
+    })
+    const { agent, inject } = fakeAgent()
+    const worker = fakeWorker(() => deferred)
+    const pending = new Map<string, PendingInjection>()
+    const debug = vi.fn()
+
+    const first = injectSessionContext(worker, agent, settings(), pending, debug)
+    const second = injectSessionContext(worker, agent, settings(), pending, debug)
+
+    expect(worker.context).toHaveBeenCalledTimes(1)
+    expect(debug).toHaveBeenCalledTimes(1)
+    expect(String(debug.mock.calls[0]?.[0])).toContain('still in flight')
+
+    release(BLOCK)
+    await Promise.all([first, second])
+
+    expect(inject).toHaveBeenCalledTimes(1)
+    expect(pending.get('session-1')?.phase).toBe('queued')
+  })
+
+  it('does not settle a fetching slot when a user/message arrives', () => {
+    const pending = new Map<string, PendingInjection>()
+    pending.set('session-1', { phase: 'fetching', at: 1_000 })
+
+    expect(settleInjection(pending, 'session-1', { type: 'user/message', data: { id: 'any' } })).toBe(false)
+    expect(pending.get('session-1')?.phase).toBe('fetching')
+  })
+
+  it('releases the fetching slot on worker error or empty context so later triggers succeed', async () => {
+    const { agent, inject } = fakeAgent()
+    const pending = new Map<string, PendingInjection>()
+    let attempt = 0
+    const worker = fakeWorker(async () => {
+      attempt += 1
+      if (attempt === 1) throw new Error('ECONNREFUSED')
+      if (attempt === 2) return ''
+      return BLOCK
+    })
+
+    await injectSessionContext(worker, agent, settings(), pending)
+    expect(pending.size).toBe(0)
+
+    await injectSessionContext(worker, agent, settings(), pending)
+    expect(pending.size).toBe(0)
+
+    await injectSessionContext(worker, agent, settings(), pending)
+    expect(inject).toHaveBeenCalledTimes(1)
+    expect(pending.get('session-1')?.phase).toBe('queued')
+  })
+
+  it('drops the result without injecting if the session is disposed mid-fetch', async () => {
+    let release!: (value: string) => void
+    const deferred = new Promise<string>(resolve => {
+      release = resolve
+    })
+    const { agent, inject } = fakeAgent()
+    const worker = fakeWorker(() => deferred)
+    const pending = new Map<string, PendingInjection>()
+
+    const running = injectSessionContext(worker, agent, settings(), pending)
+    // Simulate agent/disposed clearing the pending map before fetch settles.
+    pending.delete('session-1')
+    release(BLOCK)
+    await running
+
+    expect(inject).not.toHaveBeenCalled()
+    expect(pending.size).toBe(0)
+  })
 })
