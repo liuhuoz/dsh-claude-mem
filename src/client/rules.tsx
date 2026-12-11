@@ -63,6 +63,12 @@ const TOAST_UNDO_MS = 6_000
 /** One change the worker accepts. */
 type Change = { action: string; ruleId?: string; rule?: { scopeTier: string; scopeName: string; when: string; then: string } }
 
+/** How one action is taken back: the change to send, and what its own toast says. */
+interface UndoStep {
+  readonly change: Change
+  readonly message: string
+}
+
 /** The file reading the preview dialog renders. */
 interface FileReading {
   readonly path: string
@@ -930,7 +936,7 @@ export function RulesTab({ t, form }: { t: Translate; form?: ConfigPageForm | un
     if (toastTimer.current !== undefined) window.clearTimeout(toastTimer.current)
   }, [])
 
-  const apply = useCallback(async (change: Change, message: string, undo?: Change): Promise<string | undefined> => {
+  const apply = useCallback(async (change: Change, message: string, undo?: UndoStep): Promise<string | undefined> => {
     setBusy(true)
     try {
       const response = await fetch(RULES_PATH, {
@@ -946,7 +952,7 @@ export function RulesTab({ t, form }: { t: Translate; form?: ConfigPageForm | un
           showToast(t('rulesChangeFailed'))
         } else {
           setLoad({ kind: 'ready', snapshot: next })
-          showToast(message, undo === undefined ? undefined : () => { void apply(undo, message) })
+          showToast(message, undo === undefined ? undefined : () => { void apply(undo.change, undo.message) })
         }
         return payload.savedRuleId
       }
@@ -1170,12 +1176,16 @@ export function RulesTab({ t, form }: { t: Translate; form?: ConfigPageForm | un
                   onToggle={next => void apply(
                     { action: inUseCard ? (next ? 'turn-on' : 'turn-off') : 'approve', ruleId: rule.id },
                     inUseCard ? (next ? t('rulesOn') : t('rulesOff')) : t('rulesApproved'),
-                    { action: inUseCard ? (next ? 'turn-off' : 'turn-on') : 'dismiss', ruleId: rule.id },
+                    {
+                      change: { action: inUseCard ? (next ? 'turn-off' : 'turn-on') : 'dismiss', ruleId: rule.id },
+                      // The way back is its own action, so it says what was undone.
+                      message: inUseCard ? (next ? t('rulesUndoneOn') : t('rulesUndoneOff')) : t('rulesUndoneApprove'),
+                    },
                   )}
                   onDismiss={() => void apply(
                     { action: 'dismiss', ruleId: rule.id },
                     t('rulesIgnored'),
-                    { action: 'restore-suggestion', ruleId: rule.id },
+                    { change: { action: 'restore-suggestion', ruleId: rule.id }, message: t('rulesUndoneIgnore') },
                   )}
                 />
               ))}
@@ -1335,7 +1345,18 @@ export function RulesTab({ t, form }: { t: Translate; form?: ConfigPageForm | un
       {toast !== undefined ? (
         <div style={styles.toast}>
           <span>{toast.text}</span>
-          {toast.undo !== undefined ? <Button size="sm" variant="ghost" onClick={() => { toast.undo?.(); hideToast() }}>{t('rulesUndo')}</Button> : null}
+          {toast.undo !== undefined ? (
+            // The toast is drawn in the inverted label colour, so a ghost button keeps its
+            // own dark text and disappears into it; the action is painted back in.
+            <Button
+              size="sm"
+              variant="ghost"
+              style={{ color: 'var(--dsw-alias-bg-layer-1)', background: 'color-mix(in srgb, var(--dsw-alias-bg-layer-1) 18%, transparent)' }}
+              onClick={() => { toast.undo?.(); hideToast() }}
+            >
+              {t('rulesUndo')}
+            </Button>
+          ) : null}
         </div>
       ) : null}
     </div>
