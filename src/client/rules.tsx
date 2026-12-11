@@ -805,9 +805,11 @@ function MergeDialog({ all, sourceIds, projects, t, busy, onCancel, onConfirm }:
             </div>
           </div>
           <div style={styles.dialogFoot}>
-            {invalid.length > 0 ? (
-              <span style={{ marginRight: 'auto', minWidth: 0, fontSize: 10.5, color: 'var(--dsw-alias-label-tertiary)' }}>{invalid}</span>
-            ) : null}
+            {/* The footer's left side carries one line: what is wrong when something
+                is, and the storage cap the rule has to fit in when nothing is. */}
+            <span style={{ marginRight: 'auto', minWidth: 0, fontSize: 10.5, color: invalid.length > 0 ? '#dc2626' : 'var(--dsw-alias-label-tertiary)' }}>
+              {invalid.length > 0 ? invalid : t('rulesMergeLimitNote')}
+            </span>
             {/* The buttons never shrink: the message beside them may be long, and a
                 squeezed "确认合并" reads as two stacked characters. */}
             <span style={{ display: 'flex', gap: 8, flex: 'none', marginLeft: 'auto' }}>
