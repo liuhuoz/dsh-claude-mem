@@ -2,7 +2,8 @@ import { mkdtempSync, rmSync, statSync, utimesSync, writeFileSync } from 'node:f
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import type { Agent } from '@deepseek-ai/dsh-agent'
+import type { Agent, Inbox } from '@deepseek-ai/dsh-agent'
+import type { UserMessage } from '@deepseek-ai/dsh-llm'
 import { applyMemoryHooks } from '../src/hooks.ts'
 import type { LiveSettings } from '../src/settings.ts'
 
@@ -147,6 +148,90 @@ describe('injection wiring', () => {
     } finally {
       scope.restore()
     }
+  })
+
+  it('reconciles durable nextStep across dispose and resume without stacking duplicates', async () => {
+    const { context, emit } = harness()
+    const nextStep: UserMessage[] = []
+    const makeResumedAgent = () => {
+      const inject = vi.fn((message: UserMessage) => {
+        nextStep.push(message)
+      })
+      const remove = vi.fn((messageId: string) => {
+        const index = nextStep.findIndex(message => message.id === messageId)
+        if (index === -1) return false
+        nextStep.splice(index, 1)
+        return true
+      })
+      const replace = vi.fn((messageId: string, next: UserMessage) => {
+        const index = nextStep.findIndex(message => message.id === messageId)
+        if (index === -1) return false
+        nextStep[index] = next
+        return true
+      })
+      const inbox = {
+        get nextStep() {
+          return nextStep
+        },
+        nextTurn: [],
+        clear: vi.fn(),
+        append: vi.fn(),
+        prepend: vi.fn(),
+        replace,
+        remove,
+        splice: vi.fn(),
+      } as unknown as Inbox
+      const agent = { session: { id: 'session-1', header: { cwd: 'C:/work' } }, inject, inbox } as unknown as Agent
+      return { agent, inject, replace, remove }
+    }
+
+    // 1. First resume injects the initial block into the durable inbox.
+    const first = makeResumedAgent()
+    emit('agent/created', { agent: first.agent })
+    await tick()
+    expect(first.inject).toHaveBeenCalledTimes(1)
+    expect(nextStep).toHaveLength(1)
+    const firstId = nextStep[0]!.id
+
+    // 2. Agent is disposed without canceling the durable inbox, then resumed with identical context.
+    emit('agent/disposed', { agent: first.agent })
+    const second = makeResumedAgent()
+    emit('agent/created', { agent: second.agent })
+    await tick()
+    expect(second.inject).not.toHaveBeenCalled()
+    expect(second.replace).not.toHaveBeenCalled()
+    expect(nextStep).toHaveLength(1)
+    expect(nextStep[0]?.id).toBe(firstId)
+
+    // 3. Disposed again, worker now returns updated context: refreshed in place, still 1 item.
+    emit('agent/disposed', { agent: second.agent })
+    const updatedBlock = `${BLOCK}\n2 12:30a ○ fresh`
+    context.mockResolvedValueOnce(updatedBlock)
+    const third = makeResumedAgent()
+    emit('agent/created', { agent: third.agent })
+    await tick()
+    expect(third.inject).not.toHaveBeenCalled()
+    expect(third.replace).toHaveBeenCalledTimes(1)
+    expect(nextStep).toHaveLength(1)
+    expect(nextStep[0]?.content[0]).toEqual({ type: 'text', text: updatedBlock })
+  })
+
+  it('aborts injection if agent/disposed fires while worker.context is still pending', async () => {
+    const { inject, context, emit } = harness()
+    let release!: (value: string) => void
+    context.mockImplementationOnce(
+      () => new Promise<string>(resolve => {
+        release = resolve
+      }),
+    )
+    const agent = fakeAgent(inject)
+
+    emit('agent/created', { agent })
+    emit('agent/disposed', { agent })
+    release(BLOCK)
+    await tick()
+
+    expect(inject).not.toHaveBeenCalled()
   })
 })
 describe('read gate wiring', () => {

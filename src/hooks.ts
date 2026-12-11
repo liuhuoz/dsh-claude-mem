@@ -459,11 +459,26 @@ function memoryMessage(text: string): UserMessage {
   })
 }
 
-/** One accepted injection whose message has not reached the transcript yet. */
-export interface PendingInjection {
-  readonly id: string
-  readonly at: number
+/** True when a queued message is a session-start/compaction memory block from this plugin. */
+export function isSessionContextMessage(message: UserMessage): boolean {
+  const kind = (message.source as { kind?: unknown } | undefined)?.kind
+  if (kind !== 'claude-mem') return false
+  const first = message.content[0]
+  if (first?.type === 'text' && first.text.startsWith(FILE_CONTEXT_MARKER)) return false
+  return true
 }
+
+function messageText(message: UserMessage): string {
+  return message.content
+    .filter((block): block is ContentBlock & { type: 'text' } => block.type === 'text')
+    .map(block => block.text)
+    .join('\n')
+}
+
+/** One injection whose lifecycle has not reached the transcript yet. */
+export type PendingInjection =
+  | { readonly phase: 'fetching'; readonly at: number }
+  | { readonly phase: 'queued'; readonly id: string; readonly at: number }
 
 /**
  * Upper bound for an accepted injection that never reports delivery. Delivery is
@@ -488,7 +503,7 @@ export function injectionPending(pending: Map<string, PendingInjection>, session
 
 /** Record an injection the harness accepted but has not delivered yet. */
 export function rememberInjection(pending: Map<string, PendingInjection>, sessionId: string, id: string, now = Date.now()): void {
-  pending.set(sessionId, { id, at: now })
+  pending.set(sessionId, { phase: 'queued', id, at: now })
 }
 
 /** End the in-flight state once its message reaches the transcript. */
@@ -499,7 +514,7 @@ export function settleInjection(
 ): boolean {
   if (event?.type !== 'user/message') return false
   const entry = pending.get(sessionId)
-  if (entry === undefined || event.data?.id !== entry.id) return false
+  if (entry === undefined || entry.phase !== 'queued' || event.data?.id !== entry.id) return false
   pending.delete(sessionId)
   return true
 }
@@ -513,6 +528,45 @@ function debugLogger(ctx: Context): (message: string) => void {
       // Ignored on purpose: logging must never break an injection decision.
     }
   }
+}
+
+/**
+ * Reconcile the session's durable `next-step` inbox with the newly rendered
+ * memory block so repeated resumes or restarts never stack duplicate copies.
+ * Returns the queued message id on success, or undefined when the target entry
+ * disappeared before replacement.
+ */
+function applyContextToInbox(
+  agent: Agent,
+  block: string,
+  debug: (message: string) => void,
+): string | undefined {
+  const inbox = agent.inbox
+  if (inbox === undefined) {
+    const message = memoryMessage(block)
+    agent.inject(message)
+    return message.id
+  }
+  const queued = inbox.nextStep.filter(isSessionContextMessage)
+  if (queued.length === 0) {
+    const message = memoryMessage(block)
+    agent.inject(message)
+    return message.id
+  }
+  const keep = queued[queued.length - 1]!
+  for (const extra of queued.slice(0, -1)) {
+    inbox.remove(extra.id)
+  }
+  if (messageText(keep) === block) {
+    debug(`context injection reused: ${keep.id} already queued with identical content`)
+    return keep.id
+  }
+  const fresh = memoryMessage(block)
+  if (inbox.replace(keep.id, fresh)) {
+    debug(`context injection refreshed in place: ${keep.id} -> ${fresh.id}`)
+    return fresh.id
+  }
+  return undefined
 }
 
 /**
@@ -533,18 +587,45 @@ export async function injectSessionContext(
   debug: (message: string) => void = () => {},
 ): Promise<void> {
   const sessionId = agent.session.id
+  // Drop a stale queued shadow if the harness already removed it from the
+  // durable inbox (for example after a manual cancel or delivery).
+  const existing = pending.get(sessionId)
+  if (
+    existing?.phase === 'queued' &&
+    agent.inbox !== undefined &&
+    !agent.inbox.nextStep.some(message => message.id === existing.id)
+  ) {
+    pending.delete(sessionId)
+  }
   // One in-flight copy per session: the trigger that got there first wins, and a
   // later one — compaction or session start, whoever fired it — steps aside,
-  // because the queued copy is still going to be delivered.
+  // because the fetch or queued copy is still active.
   if (injectionPending(pending, sessionId)) {
-    debug(`context injection skipped: ${pending.get(sessionId)?.id ?? 'unknown'} is still in flight`)
+    const active = pending.get(sessionId)
+    const label = active?.phase === 'queued' ? active.id : 'fetch'
+    debug(`context injection skipped: ${label} is still in flight`)
     return
   }
   const project = projectName(agent, settings)
+  // Claim the session synchronously before awaiting so a concurrent trigger
+  // cannot enter the worker fetch window and double-inject.
+  const slot: PendingInjection = { phase: 'fetching', at: Date.now() }
+  pending.set(sessionId, slot)
   try {
-    // The session row is created by recordPrompt() carrying the real prompt
-    // text, so no placeholder "[media prompt]" row is written here.
-    const text = await worker.context({ projects: project, ...readPlatform(settings) })
+    let text: string
+    try {
+      // The session row is created by recordPrompt() carrying the real prompt
+      // text, so no placeholder "[media prompt]" row is written here.
+      text = await worker.context({ projects: project, ...readPlatform(settings) })
+    } catch {
+      // Best-effort: an unavailable worker must not block the first turn or the
+      // continued one. The worker being down surfaces through the mem_* tools.
+      ensureWorkerStarted(settings)
+      return
+    }
+    // A dispose (or reset) during the fetch drops our slot; never inject into
+    // a session that has already been torn down.
+    if (pending.get(sessionId) !== slot) return
     // Rules lead: they are standing constraints, and the timeline behind them is
     // long enough that a trailing block would read as an afterthought. The file
     // stays absent until a rule is approved, so an enabled switch costs nothing
@@ -552,13 +633,10 @@ export async function injectSessionContext(
     const rules = settings.injectRules ? readMyRules() : undefined
     const block = rules === undefined ? text : text.length === 0 ? rules : `${rules}\n\n${text}`
     if (block.length === 0) return
-    const message = memoryMessage(block)
-    agent.inject(message)
-    rememberInjection(pending, sessionId, message.id)
-  } catch {
-    // Best-effort: an unavailable worker must not block the first turn or the
-    // continued one. The worker being down surfaces through the mem_* tools.
-    ensureWorkerStarted(settings)
+    const deliveredId = applyContextToInbox(agent, block, debug)
+    if (deliveredId !== undefined) rememberInjection(pending, sessionId, deliveredId)
+  } finally {
+    if (pending.get(sessionId) === slot) pending.delete(sessionId)
   }
 }
 
