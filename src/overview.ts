@@ -247,14 +247,10 @@ async function readSavings(options: OverviewOptions): Promise<Overview['savings'
  * predates this endpoint answers nothing, and the caller falls back to the
  * recent-context block.
  * @param options - resolved worker URL plus test seams.
- * @param newest - the newest session that produced a summary, for its project.
  * @returns the card, or null when the endpoint carried no summary.
  */
-async function readSummaryInjection(
-  options: OverviewOptions,
-  newest: { readonly project: string; readonly startedAt: number },
-): Promise<Overview['injection']> {
-  const response = await getJson(options, '/api/summaries?project=' + encodeURIComponent(newest.project) + '&limit=1')
+async function readSummaryInjection(options: OverviewOptions): Promise<Overview['injection']> {
+  const response = await getJson(options, '/api/summaries?limit=1')
   const body = response.ok ? record(response.value) : undefined
   const items = Array.isArray(body?.items) ? body.items : []
   const entry = record(items[0])
@@ -270,14 +266,16 @@ async function readSummaryInjection(
   if (fields.length === 0 && request.length === 0) return null
   const at = num(entry.created_at_epoch) ?? 0
   const id = num(entry.id)
+  // The card carries the row's own project: the endpoint answers across projects.
+  const project = text(entry.project) ?? ''
   // Only the no-section branch of the card reads this text; sections carry the
   // same fields, rendered through the field buttons.
   const plain = [request, ...fields.map((field) => '**' + field.label + ':** ' + field.value)]
     .filter((line) => line.length > 0)
     .join('\n')
   return {
-    project: newest.project,
-    at: at > 0 ? at : newest.startedAt,
+    project,
+    at,
     chars: plain.length,
     lines: plain.split('\n').length,
     text: plain,
@@ -402,13 +400,14 @@ export async function buildOverview(options: OverviewOptions): Promise<Overview>
         .map(({ title, project, itemCount, startedAt }) => ({ title, project, itemCount, startedAt }))
     : null
 
-  // Injection project: the newest session that produced a summary.
-  const newest = summarySessions.slice().sort((a, b) => b.startedAt - a.startedAt)[0]
-  let injectionOut: Overview['injection'] = newest === undefined ? null : await readSummaryInjection(options, newest)
+  // Injection card: the newest summary the worker holds, from any project. The
+  // endpoint answers newest first, so its first row is the card.
+  let injectionOut: Overview['injection'] = await readSummaryInjection(options)
   // The block stays the fallback: a worker that predates the summaries endpoint
   // answers nothing above, and this path is exactly what it always was.
-  if (newest !== undefined && injectionOut === null) {
-    const context = await getJson(options, '/api/context/recent?project=' + encodeURIComponent(newest.project))
+  const fallback = summarySessions.slice().sort((a, b) => b.startedAt - a.startedAt)[0]
+  if (fallback !== undefined && injectionOut === null) {
+    const context = await getJson(options, '/api/context/recent?project=' + encodeURIComponent(fallback.project))
     const contextBody = context.ok ? record(context.value) : undefined
     const blocks = Array.isArray(contextBody?.content) ? contextBody.content : []
     const body = blocks.flatMap((block) => {
@@ -418,8 +417,8 @@ export async function buildOverview(options: OverviewOptions): Promise<Overview>
     if (body.length > 0) {
       const { text: memory, sections } = splitContextBlock(body)
       injectionOut = {
-        project: newest.project,
-        at: (sections[0]?.at ?? 0) > 0 ? sections[0]?.at ?? newest.startedAt : newest.startedAt,
+        project: fallback.project,
+        at: (sections[0]?.at ?? 0) > 0 ? sections[0]?.at ?? fallback.startedAt : fallback.startedAt,
         chars: body.length,
         lines: body.split('\n').length,
         text: memory,

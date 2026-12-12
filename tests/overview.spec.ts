@@ -58,6 +58,7 @@ const payloads = {
       { content_session_id: 's2', project: 'probe-x', summary_title: null, item_count: 1, started_at_epoch: 1_700_000_200_000 },
     ],
   },
+  '/api/summaries?limit=1': { items: [] },
   '/api/context/recent?project=a': { content: [{ type: 'text', text: 'line one\nline two' }] },
 }
 
@@ -172,7 +173,7 @@ describe('buildOverview', () => {
       now: NOW,
       fetchImpl: fakeFetch({
         ...payloads,
-        '/api/summaries?project=a&limit=1': {
+        '/api/summaries?limit=1': {
           items: [{
             id: 812,
             project: 'a',
@@ -204,11 +205,27 @@ describe('buildOverview', () => {
     ])
   })
 
+  it('shows the newest summary even when it belongs to another project', async () => {
+    const overview = await buildOverview({
+      baseUrl: 'http://127.0.0.1:37777',
+      now: NOW,
+      fetchImpl: fakeFetch({
+        ...payloads,
+        '/api/summaries?limit=1': {
+          items: [{ id: 9, project: 'b', request: 'fresh ask', completed: 'done', created_at_epoch: 1_700_000_300_000 }],
+        },
+      }),
+      telemetryPath: telemetry(utcDay(NOW), 1, 1),
+    })
+    expect(overview.injection?.project).toBe('b')
+    expect(overview.injection?.sections[0]?.request).toBe('fresh ask')
+  })
+
   it('falls back to the recent-context block when the summaries endpoint carries nothing', async () => {
     const overview = await buildOverview({
       baseUrl: 'http://127.0.0.1:37777',
       now: NOW,
-      fetchImpl: fakeFetch({ ...payloads, '/api/summaries?project=a&limit=1': { items: [] } }),
+      fetchImpl: fakeFetch({ ...payloads, '/api/summaries?limit=1': { items: [] } }),
       telemetryPath: telemetry(utcDay(NOW), 1, 1),
     })
     expect(overview.injection).toMatchObject({ project: 'a', lines: 2 })
