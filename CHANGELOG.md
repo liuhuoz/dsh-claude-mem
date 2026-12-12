@@ -2,6 +2,21 @@
 
 Fork of [Bleed00/dsh-claude-mem](https://github.com/Bleed00/dsh-claude-mem), starting from upstream 0.1.5.
 
+## 1.5.2
+
+### Added
+
+- Rules can be merged from the panel: pick two or more approved rules or waiting suggestions, seed the text from any of them, keep up to three quotes from the deduplicated evidence the replacement chain carries, and confirm. The merge lands as one transaction — the new rule plus a `replaced` copy of each source — so it is never visible half-applied, and `MY-RULES.md` is rewritten from the merged rows immediately.
+- The merged rule carries the same bounds as any other rule: a 600-character requirement, a 300-character condition, an 80-character scope name and three quotes. The merge dialog states the 2 000-character entry cap and what happens past it.
+
+### Changed
+
+- The session-context headings follow claude-mem's current Chinese wording: 调查内容, 收获认知 and 后续计划 (已完成 and 备注 were already right). The English wording is unchanged.
+
+### Fixed
+
+- The session context is no longer injected twice around a resume or a restart: an in-flight injection is claimed before awaiting the worker, and the durable next-step inbox is reconciled before the block is built.
+
 ## 1.5.0
 
 ### Added

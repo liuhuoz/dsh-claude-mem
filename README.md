@@ -21,8 +21,7 @@
 
 ## 新增功能
 
-- **偏好规则标签页**（v1.5.0）：按「已批准 / 建议 / 已忽略」浏览 claude-mem 学到的规则，可搜索、新建、编辑、开关、批准或忽略，并预览 `MY-RULES.md`。
-- **在会话开头注入规则**（v1.4.0）：把claude-mem 学到的规则 `MY-RULES.md` 注入到每次会话开头的记忆上下文，默认关闭。
+- **偏好规则**（v1.5.2）：把 claude-mem 学到的规则集中在一处管理——浏览、搜索、新建、编辑、启停、批准或忽略、合并重复规则，并可在会话开头注入。
 - **白名单逐项管理**（v1.4.0）：观察白名单与带入记忆的工具以 pill 逐项列出，点叉即移除，输入框添加，留空用默认名单。
 - **记忆只读模式**（v1.3.0）：会话照常读取记忆，但本次对话不写入；控件位置在设置页选，也可用 `/mem-readonly` 切换。
 
@@ -65,19 +64,29 @@ npx -y @deepseek-ai/dsh plugin --profile desktop add @liuhuoz/dsh-claude-mem
 | 概览 | worker 状态、五个总量、token 节省与最近观察。 |
 | 分布与趋势 | 每日堆叠柱、十二周热力图、构成环与项目排行，可按类型或项目筛选。 |
 | 会话 | 最近一次上下文注入的摘要，以及产出过摘要的会话列表。 |
-| 偏好规则 | claude-mem 学到的规则：已批准 / 建议 / 已忽略，可搜索、新建、编辑、启用停用、批准或忽略，并能预览生成的 `MY-RULES.md`。 |
+| 偏好规则 | claude-mem 学到的规则：已批准 / 建议 / 已忽略，可搜索、新建、编辑、启用停用、批准或忽略，多选合并为一条，并能预览生成的 `MY-RULES.md`。 |
 | 设置 | 下文的配置项。 |
 
 <table>
   <tr>
     <td><img src="docs/screenshots/overview.png" width="256" alt="概览"></td>
     <td><img src="docs/screenshots/trend.png" width="256" alt="分布与趋势"></td>
-    <td><img src="docs/screenshots/settings.png" width="256" alt="设置"></td>
+    <td><img src="docs/screenshots/sessions.png" width="256" alt="会话"></td>
   </tr>
   <tr>
     <td align="center"><sub>概览</sub></td>
     <td align="center"><sub>分布与趋势</sub></td>
+    <td align="center"><sub>会话</sub></td>
+  </tr>
+  <tr>
+    <td><img src="docs/screenshots/rules.png" width="256" alt="偏好规则"></td>
+    <td><img src="docs/screenshots/settings.png" width="256" alt="设置"></td>
+    <td></td>
+  </tr>
+  <tr>
+    <td align="center"><sub>偏好规则</sub></td>
     <td align="center"><sub>设置</sub></td>
+    <td></td>
   </tr>
 </table>
 

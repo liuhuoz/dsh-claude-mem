@@ -21,9 +21,8 @@ English · [中文](README.md)
 
 ## What's new
 
-- **Rules tab** (v1.5.0): the rules claude-mem learned, in approved, suggested and ignored sections — search, create, edit, switch on or off, approve or ignore, and preview `MY-RULES.md`.
-- **Rules injection at session start** (v1.4.0): the approved `MY-RULES.md` is prepended to each session's initial memory block; off by default.
-- **Allowlists item by item** (v1.4.0): the observed-tool and file-context lists are pills you remove one at a time; the field adds entries, an empty one uses the default list.
+- **Rules** (v1.5.2): everything claude-mem learns about how you want agents to work in one place — browse, search, create, edit, turn on or off, approve or ignore, merge duplicates into one, and inject them at session start when you want them.
+- **Whitelists item manager** (v1.4.0): the observed-tool and file-context white lists are pills that you can remove one at a time; the field adds entries, an empty one uses the default list.
 - **Read-only memory mode** (v1.3.0): a session reads memory but writes none of it back; pick where the control sits in the settings, or use `/mem-readonly`.
 
 ## Install
@@ -65,19 +64,29 @@ The entry is off by default: turning on **Sidebar entry** in the settings puts a
 | Overview | Worker status, the five totals, token savings and the most recent observations. |
 | Distribution | Daily stacked bars, a twelve-week heatmap, composition rings and the project ranking, filterable by type or project. |
 | Sessions | The newest context injection plus the sessions that produced summaries. |
-| Rules | The rules claude-mem learned: approved, suggested and ignored — search, create, edit, turn on or off, approve or ignore, and a preview of the generated `MY-RULES.md`. |
+| Rules | The rules claude-mem learned: approved, suggested and ignored — search, create, edit, turn on or off, approve or ignore, merge several into one, and a preview of the generated `MY-RULES.md`. |
 | Settings | The configuration below. |
 
 <table>
   <tr>
     <td><img src="docs/screenshots/overview.png" width="256" alt="Overview"></td>
     <td><img src="docs/screenshots/trend.png" width="256" alt="Distribution"></td>
-    <td><img src="docs/screenshots/settings.png" width="256" alt="Settings"></td>
+    <td><img src="docs/screenshots/sessions.png" width="256" alt="Sessions"></td>
   </tr>
   <tr>
     <td align="center"><sub>Overview</sub></td>
     <td align="center"><sub>Distribution</sub></td>
+    <td align="center"><sub>Sessions</sub></td>
+  </tr>
+  <tr>
+    <td><img src="docs/screenshots/rules.png" width="256" alt="Rules"></td>
+    <td><img src="docs/screenshots/settings.png" width="256" alt="Settings"></td>
+    <td></td>
+  </tr>
+  <tr>
+    <td align="center"><sub>Rules</sub></td>
     <td align="center"><sub>Settings</sub></td>
+    <td></td>
   </tr>
 </table>
 
