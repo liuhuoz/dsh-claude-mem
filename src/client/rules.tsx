@@ -660,6 +660,16 @@ function MergeDialog({ all, sourceIds, projects, t, busy, onCancel, onConfirm }:
   const [situation, setSituation] = useState(seed !== undefined && seed.scopeTier === 'situation' ? seed.scopeName : '')
   const [when, setWhen] = useState(seed?.when ?? '')
   const [then, setThen] = useState(seed?.then ?? '')
+  const area = useRef<HTMLTextAreaElement | null>(null)
+
+  useLayoutEffect(() => {
+    const element = area.current
+    if (element === null) return
+    // A font plugin styles every <textarea> as a code surface with `!important`,
+    // which outranks a plain inline style; an inline `!important` wins.
+    element.style.setProperty('font-family', 'inherit', 'important')
+    element.style.setProperty('font-weight', 'inherit', 'important')
+  }, [])
   // The newest quotes are the ones a merge carries unless the user says otherwise.
   const [chosen, setChosen] = useState<readonly number[]>(() => evidence.slice(0, QUOTE_KEEP).map((_, index) => index))
 
@@ -797,7 +807,7 @@ function MergeDialog({ all, sourceIds, projects, t, busy, onCancel, onConfirm }:
                 <RequiredMark />
                 <span style={{ marginLeft: 8, fontWeight: 400, color: tooLong ? '#b45309' : 'var(--dsw-alias-label-tertiary)' }}>{then.trim().length}/{THEN_LIMIT}</span>
               </span>
-              <textarea required style={{ ...styles.fieldBox, padding: '6px 8px', resize: 'none', minHeight: 120 }} value={then} placeholder={t('rulesThenPlaceholder')} onChange={event => setThen(event.target.value)} />
+              <textarea required ref={area} style={{ ...styles.fieldBox, padding: '6px 8px', resize: 'none', minHeight: 120 }} value={then} placeholder={t('rulesThenPlaceholder')} onChange={event => setThen(event.target.value)} />
             </label>
             <div style={styles.field}>
               <span style={styles.fieldLabel}>{t('rulesReads')}</span>
