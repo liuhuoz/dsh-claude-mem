@@ -265,7 +265,7 @@ export function registerRulesBridge(ctx: Context, baseUrl: () => string): void {
       }
       const register = (path: string, handler: WebRoute['handler']): (() => void) => {
         const server = (sctx as unknown as { get(name: string): { register(route: WebRoute): () => void } }).get('webServer')
-        return server.register({ kind: 'exact', path, handler })
+        return server.register({ kind: 'exact', path, auth: 'anonymous', handler })
       }
       const guard = (req: WireRequest, res: WireResponse): boolean => {
         const rejection = admissionRejection(req, connection())

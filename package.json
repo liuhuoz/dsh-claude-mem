@@ -26,7 +26,7 @@
   },
   "homepage": "https://github.com/liuhuoz/dsh-claude-mem#readme",
   "engines": {
-    "dsh": ">=0.2.1-rc.2 <0.3.0-0",
+    "dsh": ">=0.2.1-rc.2 <0.4.0-0",
     "node": ">=20.12.0"
   },
   "type": "module",
@@ -72,7 +72,7 @@
     "@deepseek-ai/schemastery": ">=3.19.0 || >=3.20.0-alpha.1"
   },
   "dependencies": {
-    "zod": "4.4.3"
+    "zod": "^4.4.3"
   },
   "devDependencies": {
     "@deepseek-ai/cordis": "4.1.0",

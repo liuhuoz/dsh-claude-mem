@@ -29,6 +29,7 @@ interface BridgeResponse {
 /** Minimal shape of the host HTTP request the route reads. */
 interface BridgeRequest {
   url?: string
+  headers?: Record<string, string | string[] | undefined>
 }
 
 /** Minimal shape of the host connection service that admits HTTP requests. */
@@ -37,47 +38,106 @@ interface ConnectionAdmission {
   requestRejection?(request: unknown): unknown
 }
 
+/** Read one request header by its lowercased name. */
+function headerValue(headers: BridgeRequest['headers'], name: string): string | undefined {
+  const raw = headers?.[name]
+  const value = Array.isArray(raw) ? raw[0] : raw
+  return typeof value === 'string' ? value : undefined
+}
+
+/**
+ * The host's browser-trust fence, applied locally.
+ *
+ * The connection service checks the same facts before dispatching a route: the
+ * Host must name this loopback listener, a cross-site marker is refused, and an
+ * Origin that is present must be the listener's own authority. DSH 0.3 changed
+ * the admission answer for page requests (the desktop renderer is not handed a
+ * peer for a plain HTTP fetch), so this local copy keeps the guard meaningful
+ * when the service cannot judge the request, instead of failing the panel shut.
+ * @param request - the inbound HTTP request, as the server received it.
+ * @returns true when the request satisfies the loopback fence.
+ */
+export function trustedLoopbackRequest(request: unknown): boolean {
+  if (request === null || typeof request !== 'object') return false
+  const headers = (request as BridgeRequest).headers
+  const host = headerValue(headers, 'host')
+  if (host === undefined) return false
+  let hostUrl: URL
+  try {
+    hostUrl = new URL('http://' + host)
+  } catch {
+    return false
+  }
+  const name = hostUrl.hostname
+  const loopback = name === '127.0.0.1' || name === 'localhost' || name === '[::1]' || name === '::1'
+  if (!loopback) return false
+  if (headerValue(headers, 'sec-fetch-site') === 'cross-site') return false
+  const origin = headerValue(headers, 'origin')
+  if (origin === undefined) return true
+  try {
+    const originUrl = new URL(origin)
+    if (originUrl.protocol !== 'http:' && originUrl.protocol !== 'https:') return false
+    return originUrl.host === hostUrl.host
+  } catch {
+    return false
+  }
+}
+
 /**
  * Ask the host connection service whether this request may reach the bridge.
  *
  * This mirrors the admission check the sibling host-bridge plugins use: `admit()`
- * where the host exposes it, `requestRejection()` otherwise. No reachable service
- * leaves the route open, so an older host without the admission API still renders
- * the panel; a service that answers with something unrecognisable fails closed
- * rather than guessing that the request is fine.
+ * where the host exposes it, `requestRejection()` otherwise. An explicit rejection
+ * is honoured; a service that throws or answers with a shape this plugin does not
+ * recognise falls back to the local loopback fence, because the host runs the same
+ * fence before the route is dispatched.
  * @param request - the inbound HTTP request, as the server received it.
  * @param connection - the host connection service, when one is reachable.
  * @returns the status to reject with, or undefined to let the request through.
  */
 export function admissionRejection(request: unknown, connection: unknown): number | undefined {
-  if (connection === null || typeof connection !== 'object') return undefined
+  const local = trustedLoopbackRequest(request) ? undefined : 403
+  if (connection === null || typeof connection !== 'object') return local
   const admission = connection as ConnectionAdmission
   if (typeof admission.admit === 'function') {
     try {
       const answer = admission.admit(request)
-      if (answer === null || typeof answer !== 'object') return 503
-      if ('rejection' in answer) {
-        const rejection = (answer as { rejection?: unknown }).rejection
-        return typeof rejection === 'number' ? rejection : 503
+      if (answer !== null && typeof answer === 'object') {
+        if ('rejection' in answer) {
+          const rejection = (answer as { rejection?: unknown }).rejection
+          if (typeof rejection === 'number') return rejection
+        } else if ('peer' in answer) {
+          return undefined
+        }
       }
-      return 'peer' in answer ? undefined : 503
     } catch {
-      return 503
+      /* the checker could not judge this request; the local fence stands in */
     }
+    return local
   }
-  if (typeof admission.requestRejection !== 'function') return 503
+  if (typeof admission.requestRejection !== 'function') return local
   try {
     const rejection = admission.requestRejection(request)
-    return typeof rejection === 'number' ? rejection : undefined
+    if (typeof rejection === 'number') return rejection
   } catch {
-    return 503
+    /* fall through to the local fence */
   }
+  return local
 }
 
 /** A route as `webServer.register` accepts it. */
 export interface WebRoute {
   kind: 'exact'
   path: string
+  /**
+   * The host's authorization policy for the route. DSH 0.2 had no policy
+   * field and served every registered route; 0.3 defaults an absent policy to
+   * `'required'`, which leaves a page request with no peer to admit and answers
+   * 503 before the handler runs. These bridges are already fenced by the host's
+   * loopback Host/Origin check and by our own admission guard, so they declare
+   * `'anonymous'` to keep the behaviour the plugin shipped with.
+   */
+  auth?: 'required' | 'anonymous' | 'deny'
   handler: (req: BridgeRequest, res: BridgeResponse) => Promise<void>
 }
 
@@ -147,6 +207,7 @@ export function registerHealthBridge(ctx: Context): void {
       const route: WebRoute = {
         kind: 'exact',
         path: HEALTH_BRIDGE_PATH,
+        auth: 'anonymous',
         handler: async (req, res) => {
           const target = new URL(req.url ?? '', 'http://placeholder')
           const origin = allowedProbeOrigin(target.searchParams.get('baseUrl'))
@@ -191,6 +252,7 @@ export function registerOverviewBridge(ctx: Context, baseUrl: () => string): voi
       const route: WebRoute = {
         kind: 'exact',
         path: OVERVIEW_BRIDGE_PATH,
+        auth: 'anonymous',
         handler: async (req, res) => {
           const rejection = admissionRejection(req, connection())
           if (rejection !== undefined) {
