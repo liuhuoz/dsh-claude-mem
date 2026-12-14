@@ -2,6 +2,18 @@
 
 Fork of [Bleed00/dsh-claude-mem](https://github.com/Bleed00/dsh-claude-mem), starting from upstream 0.1.5.
 
+## 1.5.3
+
+### Changed
+
+- The plugin admits the DSH 0.3 line: the compatibility range is now `>=0.2.1-rc.2 <0.4.0-0`, and `zod` stays a caret dependency that the host bundle leaves unbundled, so the host resolves the plugin's own copy instead of sharing one.
+- The panel's bridge routes declare an anonymous policy. DSH 0.3 defaults an undeclared route to `required` and answers it with a 503 before the handler runs, which left the panel's data routes unreachable on that line.
+
+### Fixed
+
+- The panel's data routes no longer fail shut when the host connection service cannot judge a page request. An explicit rejection is still honoured; an answer this plugin cannot read now falls back to the host's loopback Host/Origin fence instead of turning the request into a 503. On DSH 0.3 this had emptied the overview, distribution, sessions and rules tabs while the sidebar row itself rendered.
+- The overview's summary card reads the newest summary across projects instead of the newest one in the visible session list.
+
 ## 1.5.2
 
 ### Added
