@@ -2,7 +2,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import { mkdtempSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { admissionRejection, allowedProbeOrigin } from '../src/bridge.js'
+import { admissionRejection, allowedProbeOrigin, trustedLoopbackRequest } from '../src/bridge.js'
 import { mcpClientReading } from '../src/mcp-presence.js'
 
 afterEach(() => {
@@ -91,35 +91,67 @@ describe('mcpClientReading', () => {
 })
 
 /**
- * The host connection service owns admission for every same-origin request the
- * app makes; the bridge asks it the way the sibling host-route plugins do, so the
- * panel cannot become the one route that skips the app's own login.
+ * The bridge keeps the app's login fence in front of the panel's data. The host
+ * connection service answers when it can; DSH 0.3 no longer hands the desktop
+ * page a peer for a plain HTTP fetch, so an unusable answer falls back to the
+ * host's own Host/Origin rules instead of failing the panel shut.
  */
-describe('admissionRejection', () => {
-  it('leaves the route open when no connection service is reachable', () => {
-    expect(admissionRejection({}, undefined)).toBeUndefined()
-    expect(admissionRejection({}, null)).toBeUndefined()
+
+/** A request the loopback fence accepts: the renderer's own authority. */
+function loopbackRequest(headers: Record<string, string> = {}): { headers: Record<string, string> } {
+  return { headers: { host: '127.0.0.1:4309', ...headers } }
+}
+
+describe('trustedLoopbackRequest', () => {
+  it('accepts the listener\'s own authority, with or without an origin', () => {
+    expect(trustedLoopbackRequest(loopbackRequest())).toBe(true)
+    expect(trustedLoopbackRequest(loopbackRequest({ origin: 'http://127.0.0.1:4309' }))).toBe(true)
+    expect(trustedLoopbackRequest({ headers: { host: 'localhost:5595' } })).toBe(true)
   })
 
-  it('passes a request the host admits', () => {
-    expect(admissionRejection({}, { admit: () => ({ peer: { id: 'p' } }) })).toBeUndefined()
+  it('refuses a foreign host, a cross-site marker, or a foreign origin', () => {
+    expect(trustedLoopbackRequest({})).toBe(false)
+    expect(trustedLoopbackRequest(loopbackRequest({ host: 'evil.example:4309' }))).toBe(false)
+    expect(trustedLoopbackRequest(loopbackRequest({ 'sec-fetch-site': 'cross-site' }))).toBe(false)
+    expect(trustedLoopbackRequest(loopbackRequest({ origin: 'http://evil.example' }))).toBe(false)
+    expect(trustedLoopbackRequest(loopbackRequest({ origin: 'file://' }))).toBe(false)
+  })
+})
+
+describe('admissionRejection', () => {
+  it('leaves a loopback request open when no connection service is reachable', () => {
+    expect(admissionRejection(loopbackRequest(), undefined)).toBeUndefined()
+    expect(admissionRejection(loopbackRequest(), null)).toBeUndefined()
+  })
+
+  it('refuses a request the local fence cannot trust, with no service at all', () => {
+    expect(admissionRejection({}, undefined)).toBe(403)
+    expect(admissionRejection(loopbackRequest({ host: 'evil.example:4309' }), undefined)).toBe(403)
+  })
+
+  it('passes a loopback request the host admits', () => {
+    expect(admissionRejection(loopbackRequest(), { admit: () => ({ peer: { id: 'p' } }) })).toBeUndefined()
   })
 
   it('returns the status the host rejected with', () => {
-    expect(admissionRejection({}, { admit: () => ({ rejection: 401 }) })).toBe(401)
-    expect(admissionRejection({}, { admit: () => ({ rejection: 403 }) })).toBe(403)
+    expect(admissionRejection(loopbackRequest(), { admit: () => ({ rejection: 401 }) })).toBe(401)
+    expect(admissionRejection(loopbackRequest(), { admit: () => ({ rejection: 403 }) })).toBe(403)
   })
 
   it('falls back to requestRejection on hosts without admit()', () => {
-    expect(admissionRejection({}, { requestRejection: () => undefined })).toBeUndefined()
-    expect(admissionRejection({}, { requestRejection: () => 403 })).toBe(403)
+    expect(admissionRejection(loopbackRequest(), { requestRejection: () => undefined })).toBeUndefined()
+    expect(admissionRejection(loopbackRequest(), { requestRejection: () => 403 })).toBe(403)
   })
 
-  it('fails closed instead of guessing the request is fine', () => {
-    expect(admissionRejection({}, {})).toBe(503)
-    expect(admissionRejection({}, { admit: () => undefined })).toBe(503)
-    expect(admissionRejection({}, { admit: () => ({ rejection: 'nope' }) })).toBe(503)
-    expect(admissionRejection({}, { admit: () => { throw new Error('boom') } })).toBe(503)
-    expect(admissionRejection({}, { requestRejection: () => { throw new Error('boom') } })).toBe(503)
+  it('falls back to the local fence when the host cannot judge the request', () => {
+    expect(admissionRejection(loopbackRequest(), {})).toBeUndefined()
+    expect(admissionRejection(loopbackRequest(), { admit: () => undefined })).toBeUndefined()
+    expect(admissionRejection(loopbackRequest(), { admit: () => ({ rejection: 'nope' }) })).toBeUndefined()
+    expect(admissionRejection(loopbackRequest(), { admit: () => { throw new Error('boom') } })).toBeUndefined()
+    expect(admissionRejection(loopbackRequest(), { requestRejection: () => { throw new Error('boom') } })).toBeUndefined()
+  })
+
+  it('still refuses an untrusted host when the host cannot judge the request', () => {
+    expect(admissionRejection({ headers: { host: 'evil.example:4309' } }, { admit: () => { throw new Error('boom') } })).toBe(403)
   })
 })
