@@ -49,7 +49,7 @@ export interface Overview {
   readonly mcp: { enabled?: boolean } | null
   /** Whether the server this plugin launches is on disk beside the worker. */
   readonly mcpClient: McpClientReading
-  readonly chroma: { status?: string } | null
+  readonly vector: { state?: string; indexed?: number; total?: number; model?: string; reason?: string } | null
   readonly projects: { total: number; active: number; excluded: number } | null
   readonly recent: readonly { type: string; title: string; project: string; createdAt: string }[] | null
   readonly sessions: readonly { title: string; project: string; itemCount: number; startedAt: number }[] | null

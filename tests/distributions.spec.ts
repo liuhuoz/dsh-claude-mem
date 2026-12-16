@@ -110,7 +110,7 @@ describe('buildOverview distributions', () => {
       '/api/stats': { worker: { version: '16.0.3' }, database: { observations: 1, path } },
       '/api/processing-status': {},
       '/api/mcp/status': { enabled: true },
-      '/api/chroma/status': { status: 'disabled' },
+      '/api/search/status': { state: 'ready' },
       '/api/projects': { projects: ['alpha'] },
       '/api/observations?limit=5': { items: [] },
       '/api/sessions?limit=50': { sessions: [] },

@@ -296,7 +296,28 @@ function OverviewTab({ t }: { t: Translate }): JSX.Element {
         {data.mcpClient !== null ? (
           <span style={styles.pill}>{t('ovMcpClient', { state: data.mcpClient.available ? t('ovClientReady') : t('ovClientMissing') })}</span>
         ) : null}
-        {data.chroma?.status !== undefined ? <span style={styles.pill}>{t('ovVector', { state: data.chroma.status === 'disabled' ? t('ovVectorOff') : data.chroma.status })}</span> : null}
+        {data.vector?.state !== undefined ? (
+          <span style={styles.pill} title={data.vector.reason ?? data.vector.model}>
+            {t('ovVector', {
+              state: data.vector.state === 'disabled' || data.vector.state === 'off'
+                ? t('ovVectorOff')
+                : data.vector.state === 'standby'
+                  ? t('ovVectorStandby')
+                  : data.vector.state === 'installing'
+                    ? t('ovVectorInstalling')
+                    : data.vector.state === 'loading'
+                      ? t('ovVectorLoading')
+                      : data.vector.state === 'ready'
+                        ? t('ovVectorReady')
+                        : data.vector.state === 'unavailable'
+                          ? t('ovVectorUnavailable')
+                          : data.vector.state,
+            })}
+            {data.vector.state !== 'disabled' && data.vector.state !== 'off' && data.vector.indexed !== undefined && data.vector.total !== undefined
+              ? ' · ' + data.vector.indexed + '/' + data.vector.total
+              : ''}
+          </span>
+        ) : null}
       </div>
 
       <div style={styles.kpis}>

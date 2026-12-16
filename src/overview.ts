@@ -296,12 +296,12 @@ async function readSummaryInjection(options: OverviewOptions): Promise<Overview[
  */
 export async function buildOverview(options: OverviewOptions): Promise<Overview> {
   const now = options.now ?? Date.now()
-  const [health, stats, processing, mcp, chroma, projects, observations, sessions, savings] = await Promise.all([
+  const [health, stats, processing, mcp, vector, projects, observations, sessions, savings] = await Promise.all([
     getJson(options, '/api/health'),
     getJson(options, '/api/stats'),
     getJson(options, '/api/processing-status'),
     getJson(options, '/api/mcp/status'),
-    getJson(options, '/api/chroma/status'),
+    getJson(options, '/api/search/status'),
     getJson(options, '/api/projects'),
     getJson(options, '/api/observations?limit=5'),
     getJson(options, '/api/sessions?limit=50'),
@@ -352,8 +352,16 @@ export async function buildOverview(options: OverviewOptions): Promise<Overview>
   const mcpBody = mcp.ok ? record(mcp.value) : undefined
   const mcpOut = mcpBody === undefined ? null : { ...(typeof mcpBody.enabled === 'boolean' ? { enabled: mcpBody.enabled } : {}) }
 
-  const chromaBody = chroma.ok ? record(chroma.value) : undefined
-  const chromaOut = chromaBody === undefined ? null : { ...(text(chromaBody.status) !== undefined ? { status: text(chromaBody.status) } : {}) }
+  const vectorBody = vector.ok ? record(vector.value) : undefined
+  const vectorOut = vectorBody === undefined
+    ? null
+    : {
+        ...(text(vectorBody.state) !== undefined ? { state: text(vectorBody.state) } : {}),
+        ...(num(vectorBody.indexed) !== undefined ? { indexed: num(vectorBody.indexed) } : {}),
+        ...(num(vectorBody.total) !== undefined ? { total: num(vectorBody.total) } : {}),
+        ...(text(vectorBody.model) !== undefined ? { model: text(vectorBody.model) } : {}),
+        ...(text(vectorBody.reason) !== undefined ? { reason: text(vectorBody.reason) } : {}),
+      }
 
   const projectsBody = projects.ok ? record(projects.value) : undefined
   const projectNames = Array.isArray(projectsBody?.projects) ? projectsBody.projects.filter((item): item is string => typeof item === 'string') : []
@@ -441,7 +449,7 @@ export async function buildOverview(options: OverviewOptions): Promise<Overview>
     processing: processingOut,
     mcp: mcpOut,
     mcpClient,
-    chroma: chromaOut,
+    vector: vectorOut,
     projects: projectsOut,
     recent: recentOut,
     sessions: sessionsOut,

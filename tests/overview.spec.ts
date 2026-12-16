@@ -47,7 +47,7 @@ const payloads = {
   },
   '/api/processing-status': { queueDepth: 0, isProcessing: false, lastSuccessfulStoreAt: 1_700_000_000_000 },
   '/api/mcp/status': { enabled: true },
-  '/api/chroma/status': { status: 'disabled' },
+  '/api/search/status': { state: 'ready', indexed: 120, total: 120, model: 'granite-embedding-97m-multilingual-r2' },
   '/api/projects': { projects: ['a', 'b', 'probe-x'] },
   '/api/observations?limit=5': {
     items: [{ type: 'discovery', title: 'first', project: 'a', created_at: '2026-11-23T10:00:00.000Z' }],
@@ -74,7 +74,7 @@ describe('buildOverview', () => {
     expect(overview.database).toMatchObject({ observations: 2500, summaries: 630 })
     expect(overview.processing).toMatchObject({ queueDepth: 0 })
     expect(overview.mcp).toEqual({ enabled: true })
-    expect(overview.chroma).toEqual({ status: 'disabled' })
+    expect(overview.vector).toEqual({ state: 'ready', indexed: 120, total: 120, model: 'granite-embedding-97m-multilingual-r2' })
   })
 
   it('reports the MCP server the plugin would launch, not the worker flag', async () => {
