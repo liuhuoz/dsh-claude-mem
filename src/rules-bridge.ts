@@ -18,7 +18,16 @@ import { readFile, stat } from 'node:fs/promises'
 import type { Context } from '@deepseek-ai/cordis'
 import { admissionRejection, type WebRoute } from './bridge.js'
 import { myRulesPath } from './rules.js'
-import { applyMerge, mergeRequestOf, RuleTooLongError, type MergeConflict, type MergeOutcome, type MergeRequest } from './rules-merge.js'
+import {
+  applyMerge,
+  mergeRequestOf,
+  readRuleRows,
+  RuleTooLongError,
+  withLocalMergeVersions,
+  type MergeConflict,
+  type MergeOutcome,
+  type MergeRequest,
+} from './rules-merge.js'
 import { parseRulesSnapshot, type RulesSnapshot } from './rules-view.js'
 
 /** One same-origin endpoint: read the rules snapshot. */
@@ -30,11 +39,8 @@ export const RULES_FILE_BRIDGE_PATH = '/api/dsh-claude-mem/rules-file'
 /** One same-origin endpoint: the workspaces a rule can be scoped to. */
 export const WORKSPACES_BRIDGE_PATH = '/api/dsh-claude-mem/workspaces'
 
-/** One same-origin endpoint: merge several rules into one. */
-export const RULES_MERGE_BRIDGE_PATH = '/api/dsh-claude-mem/rules/merge'
-
 /** The actions claude-mem's /api/work-view/rules accepts. */
-export const RULE_ACTIONS = ['approve', 'edit', 'turn-off', 'turn-on', 'dismiss', 'add', 'replace', 'restore-suggestion'] as const
+export const RULE_ACTIONS = ['approve', 'edit', 'turn-off', 'turn-on', 'dismiss', 'add', 'replace', 'restore-suggestion', 'merge'] as const
 
 /** One accepted rule action. */
 export type RuleAction = (typeof RULE_ACTIONS)[number]
@@ -44,6 +50,9 @@ export interface RuleChange {
   readonly action: RuleAction
   readonly ruleId?: string
   readonly rule?: { scopeTier: 'everywhere' | 'project' | 'situation'; scopeName: string; when: string; then: string }
+  readonly sourceRuleIds?: readonly string[]
+  readonly sourceVersions?: readonly string[]
+  readonly intoRuleId?: string
 }
 
 /** How long one worker read may take before the route answers unavailable. */
@@ -54,6 +63,16 @@ const THEN_LIMIT = 600
 
 /** Longest project or situation name the worker accepts. */
 const SCOPE_NAME_LIMIT = 80
+
+/** Fewest and most rules one merge may absorb. */
+const MERGE_SOURCE_MIN = 2
+const MERGE_SOURCE_MAX = 20
+
+/** Longest rule id the worker accepts. */
+const RULE_ID_LIMIT = 80
+
+/** Length of one rule's merge version digest. */
+const MERGE_VERSION_LENGTH = 64
 
 type WireRequest = Parameters<WebRoute['handler']>[0]
 type WireResponse = Parameters<WebRoute['handler']>[1]
@@ -94,23 +113,60 @@ export function ruleChangeOf(raw: unknown): RuleChange | undefined {
   if (item === undefined) return undefined
   const action = text(item.action)
   if (action === undefined || !(RULE_ACTIONS as readonly string[]).includes(action)) return undefined
+  const isMerge = action === 'merge'
   const ruleId = text(item.ruleId)
+  if (ruleId !== undefined && (ruleId.length === 0 || ruleId.length > RULE_ID_LIMIT)) return undefined
   const rule = record(item.rule)
-  if (rule === undefined) {
-    return ruleId === undefined ? { action: action as RuleAction } : { action: action as RuleAction, ruleId }
+  if (isMerge && rule === undefined) return undefined
+  let parsedRule: RuleChange['rule']
+  if (rule !== undefined) {
+    if (isMerge && Object.keys(rule).some(key => !['scopeTier', 'scopeName', 'when', 'then'].includes(key))) return undefined
+    const scopeTier = text(rule.scopeTier)
+    if (scopeTier !== 'everywhere' && scopeTier !== 'project' && scopeTier !== 'situation') return undefined
+    const when = text(rule.when)
+    const then = text(rule.then)
+    if (when === undefined || then === undefined || then.trim().length === 0) return undefined
+    if (when.length > 300 || then.length > THEN_LIMIT) return undefined
+    const scopeName = text(rule.scopeName) ?? ''
+    if (scopeName.length > SCOPE_NAME_LIMIT) return undefined
+    parsedRule = { scopeTier, scopeName, when, then }
   }
-  const scopeTier = text(rule.scopeTier)
-  if (scopeTier !== 'everywhere' && scopeTier !== 'project' && scopeTier !== 'situation') return undefined
-  const when = text(rule.when)
-  const then = text(rule.then)
-  if (when === undefined || then === undefined || then.trim().length === 0) return undefined
-  if (when.length > 300 || then.length > THEN_LIMIT) return undefined
-  const scopeName = text(rule.scopeName) ?? ''
-  if (scopeName.length > SCOPE_NAME_LIMIT) return undefined
+  if (!isMerge) {
+    if (parsedRule === undefined) {
+      return ruleId === undefined ? { action: action as RuleAction } : { action: action as RuleAction, ruleId }
+    }
+    return {
+      action: action as RuleAction,
+      ...(ruleId === undefined ? {} : { ruleId }),
+      rule: parsedRule,
+    }
+  }
+  const allowed = new Set(['action', 'ruleId', 'rule', 'sourceRuleIds', 'sourceVersions', 'intoRuleId'])
+  if (Object.keys(item).some(key => !allowed.has(key))) return undefined
+  const ids = item.sourceRuleIds
+  if (!Array.isArray(ids) || ids.length < MERGE_SOURCE_MIN || ids.length > MERGE_SOURCE_MAX) return undefined
+  if (ids.some(id => typeof id !== 'string' || id.length === 0 || id.length > RULE_ID_LIMIT)) return undefined
+  const sourceRuleIds = [...new Set(ids as string[])]
+  if (sourceRuleIds.length !== ids.length) return undefined
+  const versionItems = item.sourceVersions
+  if (!Array.isArray(versionItems) || versionItems.length < MERGE_SOURCE_MIN || versionItems.length > MERGE_SOURCE_MAX) return undefined
+  if (versionItems.some(version => typeof version !== 'string' || version.length !== MERGE_VERSION_LENGTH)) return undefined
+  if (versionItems.length !== sourceRuleIds.length) return undefined
+  const sourceVersions = versionItems as string[]
+  let intoRuleId: string | undefined
+  if (item.intoRuleId !== undefined) {
+    if (typeof item.intoRuleId !== 'string' || item.intoRuleId.length === 0 || item.intoRuleId.length > RULE_ID_LIMIT) return undefined
+    if (!sourceRuleIds.includes(item.intoRuleId)) return undefined
+    intoRuleId = item.intoRuleId
+  }
+  if (parsedRule === undefined) return undefined
   return {
-    action: action as RuleAction,
+    action: 'merge',
     ...(ruleId === undefined ? {} : { ruleId }),
-    rule: { scopeTier, scopeName, when, then },
+    rule: parsedRule,
+    sourceRuleIds,
+    sourceVersions,
+    ...(intoRuleId === undefined ? {} : { intoRuleId }),
   }
 }
 
@@ -191,7 +247,13 @@ async function forwardChange(baseUrl: string, change: RuleChange, signal: AbortS
   }
   if (!response.ok) {
     const message = text(record(body)?.error)
-    return { ok: false, status: response.status, ...(message === undefined ? {} : { message }) }
+    const snapshot = parseRulesSnapshot(body) ?? parseRulesSnapshot(record(body)?.snapshot)
+    return {
+      ok: false,
+      status: response.status,
+      ...(message === undefined ? {} : { message }),
+      ...(snapshot === undefined ? {} : { snapshot }),
+    }
   }
   const snapshot = parseRulesSnapshot(body)
   const savedRuleId = text(record(body)?.savedRuleId)
@@ -230,17 +292,43 @@ export async function mergeOutcomeOf(
     return { status: 502, body: { ok: false, code: 'unavailable' } }
   }
   if ('ok' in outcome) {
-    return { status: 409, body: { ok: false, code: 'conflict', reason: outcome.reason, ruleId: outcome.ruleId } }
+    const messages: Record<MergeConflict['reason'], string> = {
+      missing: 'That rule is not in your rules.',
+      status: 'Select current rules with the same scope and trigger.',
+      scope: 'Select current rules with the same scope and trigger.',
+      version: 'The source rules changed. Close this window and select them again.',
+      target: 'Target rule must be one of the merged rules.',
+    }
+    return {
+      status: 409,
+      body: {
+        ok: false,
+        code: 'conflict',
+        message: messages[outcome.reason],
+        reason: outcome.reason,
+        ruleId: outcome.ruleId,
+      },
+    }
   }
   return { status: 200, body: { ok: true, status: 200, savedRuleId: outcome.savedRuleId, approvedCount: outcome.approvedCount } }
 }
 
 /** Ask the worker for its snapshot, best effort: the page reloads it either way. */
-async function snapshotOrUndefined(baseUrl: string): Promise<RulesSnapshot | undefined> {
+async function withSnapshotVersions(snapshot: RulesSnapshot | undefined): Promise<RulesSnapshot | undefined> {
+  if (snapshot === undefined || snapshot.rules.length === 0) return snapshot
+  if (snapshot.rules.some(rule => rule.mergeVersion !== undefined)) return snapshot
+  try {
+    return withLocalMergeVersions(snapshot, await readRuleRows())
+  } catch {
+    return snapshot
+  }
+}
+
+async function snapshotOrUndefined(baseUrl: string, signal?: AbortSignal): Promise<RulesSnapshot | undefined> {
   const controller = new AbortController()
   const timer = setTimeout(() => controller.abort(), 3_000)
   try {
-    return await fetchSnapshot(baseUrl, controller.signal)
+    return await withSnapshotVersions(await fetchSnapshot(baseUrl, signal ?? controller.signal))
   } catch {
     return undefined
   } finally {
@@ -291,7 +379,7 @@ export function registerRulesBridge(ctx: Context, baseUrl: () => string): void {
           if (!guard(req, res)) return
           if (methodOf(req) === 'GET') {
             await readWithTimeout(res, async signal => {
-              const snapshot = await fetchSnapshot(baseUrl(), signal)
+              const snapshot = await withSnapshotVersions(await fetchSnapshot(baseUrl(), signal))
               if (snapshot === undefined) throw new Error('worker')
               return { ok: true, snapshot }
             })
@@ -306,24 +394,45 @@ export function registerRulesBridge(ctx: Context, baseUrl: () => string): void {
             writeJson(res, 400, { ok: false, code: 'invalid' })
             return
           }
-          await readWithTimeout(res, signal => forwardChange(baseUrl(), change, signal))
+          if (change.action !== 'merge') {
+            await readWithTimeout(res, async signal => {
+              const outcome = await forwardChange(baseUrl(), change, signal)
+              if (outcome.snapshot === undefined) return outcome
+              const snapshot = await withSnapshotVersions(outcome.snapshot)
+              return snapshot === undefined ? outcome : { ...outcome, snapshot }
+            })
+            return
+          }
+          const controller = new AbortController()
+          const timer = setTimeout(() => controller.abort(), RULES_TIMEOUT_MS)
+          try {
+            const rawSnapshot = await fetchSnapshot(baseUrl(), controller.signal)
+            if (rawSnapshot === undefined) {
+              writeJson(res, 502, { ok: false, code: 'unreachable' })
+              return
+            }
+            const official = rawSnapshot.rules.some(rule => rule.mergeVersion !== undefined)
+            if (official) {
+              const outcome = await forwardChange(baseUrl(), change, controller.signal)
+              const snapshot = outcome.snapshot === undefined ? undefined : await withSnapshotVersions(outcome.snapshot)
+              writeJson(res, outcome.ok ? 200 : outcome.status, { ...outcome, ...(snapshot === undefined ? {} : { snapshot }) })
+              return
+            }
+            const answer = await mergeOutcomeOf(change)
+            if (answer.status === 200 || answer.status === 409) {
+              const snapshot = await snapshotOrUndefined(baseUrl(), controller.signal)
+              if (snapshot !== undefined) answer.body.snapshot = snapshot
+            }
+            writeJson(res, answer.status, answer.body)
+          } catch {
+            writeJson(res, 502, { ok: false, code: 'unreachable' })
+          } finally {
+            clearTimeout(timer)
+          }
         }),
         register(RULES_FILE_BRIDGE_PATH, async (req, res) => {
           if (!guard(req, res)) return
           writeJson(res, 200, await readRulesFile())
-        }),
-        register(RULES_MERGE_BRIDGE_PATH, async (req, res) => {
-          if (!guard(req, res)) return
-          if (methodOf(req) !== 'POST') {
-            writeJson(res, 405, { ok: false, code: 'method' })
-            return
-          }
-          const answer = await mergeOutcomeOf(await readJsonBody(req, 32 * 1024))
-          if (answer.status === 200) {
-            const snapshot = await snapshotOrUndefined(baseUrl())
-            if (snapshot !== undefined) answer.body.snapshot = snapshot
-          }
-          writeJson(res, answer.status, answer.body)
         }),
         register(WORKSPACES_BRIDGE_PATH, async (req, res) => {
           if (!guard(req, res)) return
