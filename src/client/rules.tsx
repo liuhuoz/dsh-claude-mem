@@ -13,7 +13,7 @@ import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react
 import type { ReactNode } from 'react'
 import { Button, Input, Switch, Tooltip } from '@deepseek-ai/dsh-client-ui-primitives'
 import type { ConfigPageForm } from '@deepseek-ai/dsh-client-ui-plugin-manager/client'
-import { collectRuleEvidence, ruleStrength, type RuleView, type RulesSnapshot } from '../rules-view.js'
+import { ruleStrength, type RuleView, type RulesSnapshot } from '../rules-view.js'
 import { ChevronDownIcon, ChevronUpIcon } from './icon.js'
 import type { Translate } from './messages.js'
 
@@ -47,12 +47,6 @@ const THEN_LIMIT = 600
 
 /** How many characters of a rule's condition the worker accepts. */
 const WHEN_LIMIT = 300
-
-/** How many quotes a merged rule keeps. */
-const QUOTE_KEEP = 3
-
-/** Host route that writes a merge. */
-const MERGE_PATH = '/api/dsh-claude-mem/rules/merge'
 
 /** How long a plain confirmation stays, in milliseconds. */
 const TOAST_MS = 3_000
@@ -636,10 +630,9 @@ function mergeStatusOf(rule: RuleView, t: Translate): { readonly label: string; 
 }
 
 /**
- * Merge mode's dialog: the rules going in, the rule that comes out, and the
- * evidence it keeps. The evidence is gathered across the whole replacement
- * chain, so a merge of a merge still offers what the older rules were based on,
- * with the inherited ones marked as such.
+ * Merge mode's dialog: the rules going in and the rule that comes out. The
+ * evidence is read-only: each selected rule's own quotes are shown as they
+ * arrived from the worker, with no selection or aggregation here.
  */
 function MergeDialog({ all, sourceIds, projects, t, busy, onCancel, onConfirm }: {
   all: readonly RuleView[]
@@ -648,10 +641,10 @@ function MergeDialog({ all, sourceIds, projects, t, busy, onCancel, onConfirm }:
   t: Translate
   busy: boolean
   onCancel: () => void
-  onConfirm: (rule: { scopeTier: string; scopeName: string; when: string; then: string }, quotes: ReadonlyArray<{ quote: string; atIso?: string }>) => void
+  onConfirm: (rule: { scopeTier: string; scopeName: string; when: string; then: string }) => void
 }): JSX.Element {
   const sources = sourceIds.map(id => all.find(rule => rule.id === id)).filter((rule): rule is RuleView => rule !== undefined)
-  const evidence = collectRuleEvidence(all, sourceIds)
+  const quoteCount = sources.reduce((count, rule) => count + rule.quotes.length, 0)
   // The longest requirement is the one that carries the most detail, so it is the
   // text the editor starts from.
   const seed = sources.reduce<RuleView | undefined>((best, rule) => (best === undefined || rule.then.length > best.then.length ? rule : best), undefined)
@@ -670,15 +663,6 @@ function MergeDialog({ all, sourceIds, projects, t, busy, onCancel, onConfirm }:
     element.style.setProperty('font-family', 'inherit', 'important')
     element.style.setProperty('font-weight', 'inherit', 'important')
   }, [])
-  // The newest quotes are the ones a merge carries unless the user says otherwise.
-  const [chosen, setChosen] = useState<readonly number[]>(() => evidence.slice(0, QUOTE_KEEP).map((_, index) => index))
-
-  const toggleQuote = (index: number): void => {
-    setChosen(previous => previous.includes(index)
-      ? previous.filter(item => item !== index)
-      : previous.length >= QUOTE_KEEP ? previous : [...previous, index])
-  }
-
   const scopeName = tier === 'everywhere' ? '' : tier === 'project' ? project : situation.trim()
   const tooLong = then.trim().length > THEN_LIMIT
   const overWhen = when.trim().length > WHEN_LIMIT
@@ -695,13 +679,7 @@ function MergeDialog({ all, sourceIds, projects, t, busy, onCancel, onConfirm }:
             : ''
   const submit = (): void => {
     if (invalid.length > 0) return
-    const quotes: { quote: string; atIso?: string }[] = []
-    for (const index of [...chosen].sort((left, right) => left - right)) {
-      const item = evidence[index]
-      if (item === undefined) continue
-      quotes.push(item.atIso === undefined ? { quote: item.quote } : { quote: item.quote, atIso: item.atIso })
-    }
-    onConfirm({ scopeTier: tier, scopeName, when: when.trim(), then: then.trim() }, quotes)
+    onConfirm({ scopeTier: tier, scopeName, when: when.trim(), then: then.trim() })
   }
 
   return (
@@ -750,23 +728,15 @@ function MergeDialog({ all, sourceIds, projects, t, busy, onCancel, onConfirm }:
             })}
           </div>
           <h4 style={styles.mergeHead}>{t('rulesMergeEvidence')}</h4>
-          <p style={{ margin: '0 0 6px', fontSize: 11.5, color: 'var(--dsw-alias-label-tertiary)' }}>{t('rulesMergeEvidenceCount', { count: evidence.length, keep: QUOTE_KEEP })}</p>
-          {evidence.length === 0 ? <p style={{ fontSize: 12, color: 'var(--dsw-alias-label-tertiary)' }}>{t('rulesDetailNone')}</p> : (
+          <p style={{ margin: '0 0 6px', fontSize: 11.5, color: 'var(--dsw-alias-label-tertiary)' }}>{t('rulesMergeEvidenceCount', { count: quoteCount })}</p>
+          {quoteCount === 0 ? <p style={{ fontSize: 12, color: 'var(--dsw-alias-label-tertiary)' }}>{t('rulesDetailNone')}</p> : (
             <div>
-              {evidence.map((item, index) => {
-                const checked = chosen.includes(index)
-                const full = !checked && chosen.length >= QUOTE_KEEP
-                return (
-                  <label key={index} style={{ ...styles.quote, display: 'flex', alignItems: 'flex-start', gap: 8, cursor: full ? 'default' : 'pointer', opacity: full ? 0.45 : 1 }}>
-                    <input type="checkbox" checked={checked} disabled={full || busy} onChange={() => toggleQuote(index)} />
-                    <span style={{ minWidth: 0 }}>
-                      <span style={styles.quoteAt}>{item.at}</span>
-                      {item.fromAncestor ? <span style={styles.quoteKind}>{t('rulesMergeAncestor')}</span> : null}
-                      <p style={styles.quoteText}>“{item.quote}”</p>
-                    </span>
-                  </label>
-                )
-              })}
+              {sources.map(rule => rule.quotes.map((quote, index) => (
+                <div key={`${rule.id}-${index}`} style={styles.quote}>
+                  <span style={styles.quoteAt}>{quote.at}</span>
+                  <p style={styles.quoteText}>“{quote.quote}”</p>
+                </div>
+              )))}
             </div>
           )}
         </div>
@@ -991,18 +961,32 @@ export function RulesTab({ t, form }: { t: Translate; form?: ConfigPageForm | un
   }, [])
 
   /** Write one merge, then leave merge mode and hold the new rule at the top. */
-  const mergeRules = useCallback(async (rule: { scopeTier: string; scopeName: string; when: string; then: string }, quotes: ReadonlyArray<{ quote: string; atIso?: string }>): Promise<void> => {
+  const mergeRules = useCallback(async (rule: { scopeTier: string; scopeName: string; when: string; then: string }): Promise<void> => {
+    if (load.kind !== 'ready') {
+      showToast(t('rulesMergeFailed'))
+      return
+    }
+    const sourceVersions: string[] = []
+    for (const id of picked) {
+      const source = load.snapshot.rules.find(item => item.id === id)
+      if (source?.mergeVersion === undefined) {
+        showToast(t('rulesMergeFailed'))
+        return
+      }
+      sourceVersions.push(source.mergeVersion)
+    }
     setBusy(true)
     try {
-      const response = await fetch(MERGE_PATH, {
+      const response = await fetch(RULES_PATH, {
         method: 'POST',
         headers: { 'content-type': 'application/json', accept: 'application/json' },
-        body: JSON.stringify({ sourceRuleIds: picked, rule, quotes }),
+        body: JSON.stringify({ action: 'merge', sourceRuleIds: picked, sourceVersions, rule }),
       })
-      const payload = await response.json() as { ok?: boolean; savedRuleId?: string }
+      const payload = await response.json() as { ok?: boolean; savedRuleId?: string; snapshot?: RulesSnapshot; message?: string }
       if (payload.ok === true && typeof payload.savedRuleId === 'string') {
         const fresh = await readSnapshot()
-        if (fresh !== undefined) setLoad({ kind: 'ready', snapshot: fresh })
+        const next = fresh ?? payload.snapshot
+        if (next !== undefined) setLoad({ kind: 'ready', snapshot: next })
         setMerging(false)
         setMergeMode(false)
         setPicked([])
@@ -1011,14 +995,20 @@ export function RulesTab({ t, form }: { t: Translate; form?: ConfigPageForm | un
         setPinned(payload.savedRuleId)
         showToast(t('rulesMerged'))
       } else {
-        showToast(t('rulesMergeFailed'))
+        if (payload.snapshot !== undefined) setLoad({ kind: 'ready', snapshot: payload.snapshot })
+        if (response.status === 409) {
+          setMerging(false)
+          setMergeMode(false)
+          setPicked([])
+        }
+        showToast(payload.message ?? t('rulesMergeFailed'))
       }
     } catch {
       showToast(t('rulesMergeFailed'))
     } finally {
       setBusy(false)
     }
-  }, [picked, readSnapshot, showToast, t])
+  }, [load, picked, readSnapshot, showToast, t])
 
   // The pinned card only exists after the re-render, so scrolling here (rather than
   // inside createRule) follows the commit instead of racing it.
@@ -1293,7 +1283,7 @@ export function RulesTab({ t, form }: { t: Translate; form?: ConfigPageForm | un
           t={t}
           busy={busy}
           onCancel={() => setMerging(false)}
-          onConfirm={(rule, quotes) => { void mergeRules(rule, quotes) }}
+          onConfirm={rule => { void mergeRules(rule) }}
         />
       ) : null}
 
