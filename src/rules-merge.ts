@@ -16,11 +16,12 @@
  * @module dsh-claude-mem/rules-merge
  */
 
-import { randomBytes, randomUUID } from 'node:crypto'
+import { createHash, randomBytes, randomUUID } from 'node:crypto'
 import { mkdir, readFile, rename, unlink, writeFile } from 'node:fs/promises'
 import { homedir } from 'node:os'
 import { basename, dirname, join, relative, sep } from 'node:path'
 import { myRulesDirectory } from './rules.js'
+import type { RulesSnapshot } from './rules-view.js'
 
 /** The work-state list claude-mem files rules under. */
 export const RULES_LIST_NAME = 'my-rules'
@@ -42,6 +43,16 @@ export const MERGE_QUOTE_KEEP = 3
 
 /** Longest serialized entry the worker accepts, measured as JSON characters. */
 export const MERGE_FIELDS_MAX = 2_000
+
+/** Fewest and most rules one merge may absorb. */
+export const MERGE_SOURCE_MIN = 2
+export const MERGE_SOURCE_MAX = 20
+
+/** Longest rule id the worker accepts. */
+export const MERGE_SOURCE_ID_LIMIT = 80
+
+/** Length of one rule's `mergeVersion` digest. */
+export const MERGE_VERSION_LENGTH = 64
 
 /** The tiers a rule can sit in, in the order the rules file groups them. */
 export const RULE_TIER_ORDER = ['everywhere', 'project', 'situation'] as const
@@ -93,12 +104,13 @@ export interface MergeRuleDraft {
 /** The whole body of one merge request. */
 export interface MergeRequest {
   readonly sourceRuleIds: readonly string[]
+  readonly sourceVersions: readonly string[]
+  readonly intoRuleId?: string
   readonly rule: MergeRuleDraft
-  readonly quotes: readonly MergeQuote[]
 }
 
 /** Why a merge request was refused before any rule was read. */
-export type MergeProblem = 'body' | 'sources' | 'rule'
+export type MergeProblem = 'body' | 'sources' | 'versions' | 'rule'
 
 /** One stored entry: the row id and its serialized fields. */
 export interface StoredRuleRow {
@@ -112,7 +124,11 @@ export type MergeRequestResult =
   | { readonly ok: false; readonly problem: MergeProblem }
 
 /** Why a merge was refused after the stored rules were read. */
-export type MergeConflict = { readonly ok: false; readonly reason: 'missing' | 'status'; readonly ruleId: string }
+export type MergeConflict = {
+  readonly ok: false
+  readonly reason: 'missing' | 'status' | 'scope' | 'version' | 'target'
+  readonly ruleId: string
+}
 
 /** The entries one merge appends, and the rules that follow from them. */
 export interface MergePlan {
@@ -251,6 +267,140 @@ function tierOf(value: unknown): MergeTier {
   return value === 'project' || value === 'situation' ? value : 'everywhere'
 }
 
+/** Normalize one quote's text the way claude-mem compares quotes. */
+function normalizeQuoteKey(quote: string): string {
+  return quote.trim().replace(/\s+/g, ' ').toLowerCase()
+}
+
+/** Parse the `files:` paths of a file rule, or null for any other condition. */
+function fileRulePaths(when: string): string[] | null {
+  const match = /^files\s*[:：](.*)$/is.exec(when.trim())
+  if (match === null) return null
+  const paths = (match[1] ?? '').split(/[,，]/).map(part => part.trim().replaceAll('\\', '/').replace(/^\.\//, ''))
+  const invalid = paths.length > 12 || paths.some(part => part.length === 0 || part.length > 300 || /[:\r\n\0\[\]{}]/.test(part) || part.split('/').some(segment => segment.length === 0 || segment === '.' || segment === '..' || (segment.includes('**') && segment !== '**')))
+  if (invalid) return []
+  return [...new Set(paths)].sort()
+}
+
+/** The scope and trigger a merge requires its sources to share. */
+function groupKeyOf(rule: { readonly scopeTier: MergeTier; readonly scopeName: string; readonly when: string }): string {
+  const when = rule.when.trim()
+  return JSON.stringify([
+    rule.scopeTier,
+    rule.scopeTier === 'everywhere' ? '' : rule.scopeName.trim(),
+    fileRulePaths(when) ?? when,
+  ])
+}
+
+/** Whether two rules may be merged together: same scope and same normalized trigger. */
+export function sameMergeGroup(
+  left: { readonly scopeTier: MergeTier; readonly scopeName: string; readonly when: string },
+  right: { readonly scopeTier: MergeTier; readonly scopeName: string; readonly when: string },
+): boolean {
+  return groupKeyOf(left) === groupKeyOf(right)
+}
+
+/** The requirement as the rules file dedupe key sees it. */
+function normalizedThen(then: string): string {
+  return then.trim().replace(/\s+/g, ' ').replace(/[。.]$/, '')
+}
+
+/**
+ * A deterministic version for one stored rule, used only by the old-worker fallback
+ * (newer workers send their own `mergeVersion`).
+ */
+export function localRuleVersion(rule: MergeRuleInput): string {
+  const canonical = {
+    ruleId: rule.ruleId,
+    scopeTier: rule.scopeTier,
+    scopeName: rule.scopeTier === 'everywhere' ? 'Everywhere' : rule.scopeName,
+    when: rule.when,
+    then: rule.then,
+    setBy: rule.setBy,
+    status: rule.status,
+    source: rule.source,
+    replacedBy: rule.replacedBy ?? null,
+    replacedAt: rule.replacedAt ?? null,
+    timesSeen: rule.timesSeen,
+    latestAt: rule.latestAt ?? null,
+    quotes: rule.quotes.map(quote => ({ quote: quote.quote, ...(quote.atIso === undefined ? {} : { atIso: quote.atIso }) })),
+    quotesTotal: rule.quotesTotal ?? 0,
+  }
+  return createHash('sha256').update(JSON.stringify(canonical)).digest('hex')
+}
+
+/** Version each current rule in the stored rows. */
+export function mergeVersionsOf(rows: readonly StoredRuleRow[]): Map<string, string> {
+  const versions = new Map<string, string>()
+  for (const [ruleId, fields] of foldRules(rows)) {
+    const rule = ruleOfFields(fields)
+    if (rule !== undefined) versions.set(ruleId, localRuleVersion(rule))
+  }
+  return versions
+}
+
+/** Fill in the fallback version for rules whose old worker sent no `mergeVersion`. */
+export function withLocalMergeVersions(snapshot: RulesSnapshot, rows: readonly StoredRuleRow[]): RulesSnapshot {
+  if (snapshot.rules.length === 0) return snapshot
+  const versions = mergeVersionsOf(rows)
+  return {
+    ...snapshot,
+    rules: snapshot.rules.map(rule => {
+      if (rule.mergeVersion !== undefined) return rule
+      const version = versions.get(rule.id)
+      return version === undefined ? rule : { ...rule, mergeVersion: version }
+    }),
+  }
+}
+
+/** Combine the quotes of the source rules the way the official merge does. */
+export function mergeQuotes(sources: readonly MergeRuleInput[]): { readonly quotes: MergeQuote[]; readonly total: number } {
+  const merged = new Map<string, MergeQuote>()
+  for (const source of sources) {
+    for (const quote of source.quotes) {
+      const body = quote.quote.trim()
+      if (body.length === 0) continue
+      const key = normalizeQuoteKey(body)
+      const existing = merged.get(key)
+      const parsed = quote.atIso === undefined ? Number.NaN : Date.parse(quote.atIso)
+      const existingParsed = existing?.atIso === undefined ? Number.NaN : Date.parse(existing.atIso)
+      if (existing === undefined || (Number.isFinite(parsed) && (!Number.isFinite(existingParsed) || parsed > existingParsed))) {
+        merged.set(key, quote.atIso === undefined ? { quote: body } : { quote: body, atIso: quote.atIso })
+      }
+    }
+  }
+  const ordered = [...merged.values()].sort((left, right) => (Date.parse(right.atIso ?? '') || 0) - (Date.parse(left.atIso ?? '') || 0))
+  return { quotes: ordered.slice(0, MERGE_QUOTE_KEEP), total: ordered.length }
+}
+
+/** Aggregate occurrences with the official overlap discount. */
+export function mergeTimesSeen(sources: readonly MergeRuleInput[]): number {
+  const seen = new Set<string>()
+  let total = 0
+  for (const source of sources) {
+    const own = new Set(source.quotes.map(quote => normalizeQuoteKey(quote.quote)).filter(token => token.length > 0))
+    const overlap = [...own].filter(token => seen.has(token)).length
+    const count = Math.max(1, source.timesSeen || 1)
+    total = own.size > 0 && overlap === own.size
+      ? Math.max(total, count)
+      : total + Math.max(0, count - overlap)
+    for (const token of own) seen.add(token)
+  }
+  return total
+}
+
+/** The newest source timestamp, or now when none parses. */
+function mergeLatestAt(sources: readonly MergeRuleInput[], nowIso: string): string {
+  let latest = Number.NaN
+  for (const source of sources) {
+    const parsed = source.latestAt === undefined || source.latestAt === null ? Number.NaN : Date.parse(source.latestAt)
+    if (!Number.isFinite(parsed)) continue
+    latest = Number.isFinite(latest) ? Math.max(latest, parsed) : parsed
+  }
+  return Number.isFinite(latest) ? new Date(latest).toISOString() : nowIso
+}
+
+
 /**
  * Fold the stored rows into the rule each id currently stands for.
  *
@@ -310,20 +460,37 @@ export function ruleOfFields(fields: Record<string, unknown>): MergeRuleInput | 
 /**
  * Validate one merge request before the database is touched.
  *
- * The rules themselves are checked later, against what is stored: this pass
- * only says whether the body is a merge at all, and which field stopped it.
+ * Mirrors the official request fields: sources, their versions, an optional
+ * surviving rule, and the merged rule body. Unknown keys (notably `quotes`)
+ * are refused.
  * @param raw - the parsed request body.
  * @returns the normalized request, or the field that failed.
  */
 export function mergeRequestOf(raw: unknown): MergeRequestResult {
   const item = record(raw)
   if (item === undefined) return { ok: false, problem: 'body' }
+  if (item.action !== undefined && item.action !== 'merge') return { ok: false, problem: 'body' }
+  const allowed = new Set(['action', 'ruleId', 'sourceRuleIds', 'sourceVersions', 'intoRuleId', 'rule'])
+  if (Object.keys(item).some(key => !allowed.has(key))) return { ok: false, problem: 'body' }
   const ids = item.sourceRuleIds
-  if (!Array.isArray(ids) || ids.length < 2) return { ok: false, problem: 'sources' }
-  const sourceRuleIds = [...new Set(ids.filter((id): id is string => typeof id === 'string' && id.length > 0))]
-  if (sourceRuleIds.length < 2) return { ok: false, problem: 'sources' }
+  if (!Array.isArray(ids) || ids.length < MERGE_SOURCE_MIN || ids.length > MERGE_SOURCE_MAX) return { ok: false, problem: 'sources' }
+  if (ids.some(id => typeof id !== 'string' || id.length === 0 || id.length > MERGE_SOURCE_ID_LIMIT)) return { ok: false, problem: 'sources' }
+  const sourceRuleIds = [...new Set(ids as string[])]
+  if (sourceRuleIds.length !== ids.length) return { ok: false, problem: 'sources' }
+  const versionItems = item.sourceVersions
+  if (!Array.isArray(versionItems) || versionItems.length < MERGE_SOURCE_MIN || versionItems.length > MERGE_SOURCE_MAX) return { ok: false, problem: 'versions' }
+  if (versionItems.some(version => typeof version !== 'string' || version.length !== MERGE_VERSION_LENGTH)) return { ok: false, problem: 'versions' }
+  if (versionItems.length !== sourceRuleIds.length) return { ok: false, problem: 'versions' }
+  const sourceVersions = versionItems as string[]
+  let intoRuleId: string | undefined
+  if (item.intoRuleId !== undefined) {
+    if (typeof item.intoRuleId !== 'string' || item.intoRuleId.length === 0 || item.intoRuleId.length > MERGE_SOURCE_ID_LIMIT) return { ok: false, problem: 'sources' }
+    if (!sourceRuleIds.includes(item.intoRuleId)) return { ok: false, problem: 'sources' }
+    intoRuleId = item.intoRuleId
+  }
   const rule = record(item.rule)
   if (rule === undefined) return { ok: false, problem: 'rule' }
+  if (Object.keys(rule).some(key => !['scopeTier', 'scopeName', 'when', 'then'].includes(key))) return { ok: false, problem: 'rule' }
   const scopeTier = text(rule.scopeTier)
   if (scopeTier !== 'everywhere' && scopeTier !== 'project' && scopeTier !== 'situation') return { ok: false, problem: 'rule' }
   const when = text(rule.when)
@@ -333,29 +500,25 @@ export function mergeRequestOf(raw: unknown): MergeRequestResult {
   if (scopeTier !== 'everywhere' && scopeName.length === 0) return { ok: false, problem: 'rule' }
   if (scopeName.length > MERGE_SCOPE_LIMIT || when.length > MERGE_WHEN_LIMIT) return { ok: false, problem: 'rule' }
   if (then.trim().length === 0 || then.length > MERGE_THEN_LIMIT) return { ok: false, problem: 'rule' }
-  const quotes: MergeQuote[] = []
-  const rawQuotes = item.quotes
-  if (rawQuotes !== undefined) {
-    if (!Array.isArray(rawQuotes)) return { ok: false, problem: 'rule' }
-    for (const entry of rawQuotes) {
-      const quote = record(entry)
-      const body = text(quote?.quote)
-      if (body === undefined || body.trim().length === 0) return { ok: false, problem: 'rule' }
-      const atIso = text(quote?.atIso)
-      quotes.push(atIso === undefined ? { quote: body } : { quote: body, atIso })
-    }
+  return {
+    ok: true,
+    request: {
+      sourceRuleIds,
+      sourceVersions,
+      ...(intoRuleId === undefined ? {} : { intoRuleId }),
+      rule: { scopeTier, scopeName, when: when.trim(), then: then.trim() },
+    },
   }
-  return { ok: true, request: { sourceRuleIds, rule: { scopeTier, scopeName, when, then }, quotes } }
 }
 
 /**
  * Plan the entries one merge appends.
  *
- * Every selected rule has to still be there and still be able to move — a
- * dismissed rule and a rule that another merge already replaced are both
- * refused, because re-marking either would claim a replacement that did not
- * happen. The new rule takes the widest reach of its sources: the highest
- * occurrence count and the newest timestamp, both a conservative lower bound.
+ * Every selected rule has to still be there, still be able to move, share the
+ * same scope and trigger, and still match the versions the page sent. The
+ * merged rule keeps the target rule's id when `intoRuleId` names one, otherwise
+ * it gets a new `own_` id. Quotes, occurrence counts and the newest timestamp
+ * are computed from the source rules the way the official merge does.
  * @param rows - the `my-rules` rows, oldest first.
  * @param request - the validated request.
  * @param now - the merge time, in epoch milliseconds.
@@ -368,66 +531,86 @@ export function planMerge(rows: readonly StoredRuleRow[], request: MergeRequest,
     const fields = folded.get(id)
     const rule = fields === undefined ? undefined : ruleOfFields(fields)
     if (rule === undefined) return { ok: false, reason: 'missing', ruleId: id }
-    if (rule.status === 'dismissed' || rule.status === 'replaced') return { ok: false, reason: 'status', ruleId: id }
+    if (!['on', 'off', 'suggested'].includes(rule.status)) return { ok: false, reason: 'status', ruleId: id }
     sources.push(rule)
   }
-  const nowIso = new Date(now).toISOString()
-  const savedRuleId = `own_${randomBytes(6).toString('hex')}`
-  let latest = 0
-  let timesSeen = 0
-  for (const rule of sources) {
-    const parsed = rule.latestAt === undefined || rule.latestAt === null ? Number.NaN : Date.parse(rule.latestAt)
-    if (Number.isFinite(parsed)) latest = Math.max(latest, parsed)
-    timesSeen = Math.max(timesSeen, rule.timesSeen)
+  if (sources.length < MERGE_SOURCE_MIN) return { ok: false, reason: 'missing', ruleId: request.sourceRuleIds[0] ?? '' }
+  const first = sources[0]
+  if (first !== undefined) {
+    for (const rule of sources) {
+      if (!sameMergeGroup(first, rule)) return { ok: false, reason: 'scope', ruleId: rule.ruleId }
+    }
   }
+  if (request.sourceVersions.length !== sources.length) {
+    return { ok: false, reason: 'version', ruleId: request.sourceRuleIds[0] ?? '' }
+  }
+  for (const [index, rule] of sources.entries()) {
+    if (request.sourceVersions[index] !== localRuleVersion(rule)) {
+      return { ok: false, reason: 'version', ruleId: rule.ruleId }
+    }
+  }
+  let target: MergeRuleInput | undefined
+  if (request.intoRuleId !== undefined) {
+    target = sources.find(rule => rule.ruleId === request.intoRuleId)
+    if (target === undefined) return { ok: false, reason: 'target', ruleId: request.intoRuleId }
+  }
+  const nowIso = new Date(now).toISOString()
+  const savedRuleId = target !== undefined ? target.ruleId : `own_${randomBytes(6).toString('hex')}`
+  const quoteMerge = mergeQuotes(sources)
+  const quotesTotal = Math.max(quoteMerge.total, ...sources.map(rule => rule.quotesTotal ?? 0))
   const merged: MergeRuleInput = {
     ruleId: savedRuleId,
     scopeTier: request.rule.scopeTier,
-    scopeName: request.rule.scopeName,
+    scopeName: request.rule.scopeTier === 'everywhere' ? 'Everywhere' : request.rule.scopeName.trim(),
     when: request.rule.when.trim(),
     then: request.rule.then.trim(),
-    setBy: 'owner',
-    status: 'on',
-    source: 'you',
+    setBy: target !== undefined ? (target.setBy === 'learned' ? 'approved' : target.setBy) : 'owner',
+    status: sources.every(rule => rule.status === 'off') ? 'off' : 'on',
+    source: target?.source ?? 'you',
     replacedBy: null,
     replacedAt: null,
-    timesSeen: Math.max(1, timesSeen),
-    latestAt: latest > 0 ? new Date(latest).toISOString() : nowIso,
-    quotes: request.quotes,
+    timesSeen: mergeTimesSeen(sources),
+    latestAt: mergeLatestAt(sources, nowIso),
+    quotes: quoteMerge.quotes,
+    quotesTotal,
   }
-  const entries: Record<string, unknown>[] = [ruleFields(merged)]
+  const mergedFields = ruleFields(merged)
+  const entries: Record<string, unknown>[] = [mergedFields]
   const effective = new Map(folded)
   for (const rule of sources) {
-    const replaced = { ...rule, status: 'replaced', replacedBy: savedRuleId, replacedAt: nowIso }
-    const fields = ruleFields(replaced)
-    entries.push(fields)
-    effective.set(rule.ruleId, fields)
+    if (rule.ruleId === savedRuleId) continue
+    const replacedFields = ruleFields({ ...rule, status: 'replaced', replacedBy: savedRuleId, replacedAt: nowIso })
+    entries.push(replacedFields)
+    effective.set(rule.ruleId, replacedFields)
   }
-  effective.set(savedRuleId, entries[0] ?? {})
+  effective.set(savedRuleId, mergedFields)
   return { ok: true, plan: { savedRuleId, entries, rules: [...effective.values()] } }
 }
-
 /**
  * Render `MY-RULES.md` from the rules claude-mem would render.
  *
- * The shape is the worker's own: only rules that are on and were set by the
- * owner or approved by them, grouped by tier and name, sorted by who set them
- * and then by evidence, with the requirement's first letter lowered so the
- * `When …: …` line reads as one sentence.
+ * Matches the worker's own G8 renderer: only rules that are on and were set by
+ * the owner or approved by them; duplicate renderings collapse to one key
+ * preferring the owner's copy; groups are ordered by tier then name; within a
+ * group the owner's rules come first and evidence breaks ties; only the
+ * `When …:` form lowers the requirement's first letter.
  * @param rules - the folded rule fields, every status included.
  * @param importLine - the trailing `@` line; omitted means no import line.
  * @param now - the render time, for the evidence ordering.
  * @returns the markdown and how many rules it put in use.
  */
 export function renderRulesFile(rules: Iterable<Record<string, unknown>>, importLine?: string, now = Date.now()): RulesFileRender {
-  const live: MergeRuleInput[] = []
+  const deduped = new Map<string, MergeRuleInput>()
   for (const fields of rules) {
     const rule = ruleOfFields(fields)
     if (rule === undefined) continue
     if (rule.status !== 'on') continue
     if (rule.setBy !== 'owner' && rule.setBy !== 'approved') continue
-    live.push(rule)
+    const key = JSON.stringify([groupKeyOf(rule), normalizedThen(rule.then)])
+    const existing = deduped.get(key)
+    if (existing === undefined || (rule.setBy === 'owner' && existing.setBy !== 'owner')) deduped.set(key, rule)
   }
+  const live = [...deduped.values()]
   const groups = new Map<string, { tier: MergeTier; name: string; rules: MergeRuleInput[] }>()
   for (const rule of live) {
     const key = rule.scopeTier === 'everywhere' ? 'everywhere' : `${rule.scopeTier}:${rule.scopeName}`
@@ -439,21 +622,24 @@ export function renderRulesFile(rules: Iterable<Record<string, unknown>>, import
     const byTier = RULE_TIER_ORDER.indexOf(left.tier) - RULE_TIER_ORDER.indexOf(right.tier)
     return byTier !== 0 ? byTier : left.name.localeCompare(right.name)
   })
-  const lines = ['# My Rules', '', 'How I want agents to work. Written by claude-mem from the rules I set or approved in My Rules (localhost:37777).']
+  const lines = ['# My Rules', '', 'How I want agents to work. Written by claude-mem from the rules I set or approved in My Rules.']
   for (const group of ordered) {
     const heading = group.tier === 'project' ? `In ${group.name}` : group.tier === 'situation' ? group.name : 'Everywhere'
     lines.push('', `## ${heading}`, '')
     const rank = (rule: MergeRuleInput): number => (rule.setBy === 'owner' ? 0 : 1)
     group.rules.sort((left, right) => rank(left) - rank(right) || mergeScore(right.timesSeen, right.latestAt ?? '', now) - mergeScore(left.timesSeen, left.latestAt ?? '', now))
     for (const rule of group.rules) {
-      const then = rule.then.charAt(0).toLowerCase() + rule.then.slice(1)
-      lines.push(rule.when.length > 0 ? `- When ${rule.when}: ${then}` : `- ${then}`)
+      if (rule.when.length > 0) {
+        const then = rule.then.charAt(0).toLowerCase() + rule.then.slice(1)
+        lines.push(`- When ${rule.when}: ${then}`)
+      } else {
+        lines.push(`- ${rule.then}`)
+      }
     }
   }
   if (importLine !== undefined && importLine.length > 0) lines.push('', importLine)
   return { markdown: `${lines.join('\n')}\n`, approvedCount: live.length }
 }
-
 /** The file claude-mem keeps the rendered rules in. */
 export const RULES_FILE_NAME = 'MY-RULES.md'
 
