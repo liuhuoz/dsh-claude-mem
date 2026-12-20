@@ -1,12 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import {
-  collectRuleEvidence,
-  parseRulesSnapshot,
-  ruleScore,
-  ruleStrength,
-  type RuleQuote,
-  type RuleView,
-} from '../src/rules-view.ts'
+import { parseRulesSnapshot, ruleScore, ruleStrength } from '../src/rules-view.ts'
 
 const payload = {
   model: {
@@ -16,27 +9,52 @@ const payload = {
         then: '先给方案再动手',
         when: '改代码之前',
         scopeId: 'project:dsh-claude-mem',
-        scopeName: 'dsh-claude-mem',
         status: 'on',
         setBy: 'approved',
-        kind: 'directive',
         source: 'request-progress',
         timesSeen: 9,
         latestDaysAgo: 2,
         latestAt: 'Dec 5',
         latestAtIso: '2026-12-05T05:00:00.000Z',
         replacedBy: { ruleId: 'pref_0', at: 'Dec 1, 2:00 pm', atIso: '2026-12-01T06:00:00.000Z' },
+        mergeVersion: 'a'.repeat(64),
+        similarTo: [{ ruleId: 'pref_2', score: 0.5, status: 'on', when: '', then: '其它规则' }],
+        records: [{ kind: 'Prompt', label: 'Your prompt', at: 'Dec 5', fact: 'your-prompt' }],
         quotes: [
-          { quote: '先出方案', at: 'Dec 5, 1:00 pm', atIso: '2026-12-05T05:00:00.000Z', kind: 'directive' },
+          { quote: '先出方案', at: 'Dec 5, 1:00 pm', atIso: '2026-12-05T05:00:00.000Z', kind: 'directive', where: 'prompt' },
           { quote: '' },
         ],
         quotesOmitted: 2,
       },
+      {
+        id: 'pref_2',
+        then: '始终使用中文',
+        when: '',
+        scopeId: 'everywhere',
+        status: 'on',
+        setBy: 'owner',
+        source: 'you',
+        timesSeen: 1,
+        latestDaysAgo: 0,
+        latestAt: 'Dec 5',
+        quotes: [],
+        quotesOmitted: 0,
+      },
       { id: 'bad', then: '' },
     ],
-    ruleScopes: [{ id: 'project:dsh-claude-mem', tier: 'project', name: 'dsh-claude-mem' }],
+    ruleScopes: [
+      { id: 'project:dsh-claude-mem', tier: 'project', name: 'dsh-claude-mem' },
+      { id: 'everywhere', tier: 'everywhere', name: 'Everywhere' },
+    ],
     rulesFile: { path: '~/.claude-mem/MY-RULES.md', approvedCount: 1, loadedInClaudeCode: false },
-    rulesLearning: { preferencesFound: 33, newSuggestions: 29, reviewsRead: 37 },
+    rulesLearning: {
+      preferencesFound: 33,
+      newSuggestions: 29,
+      reviewsRead: 37,
+      closeToRejected: [{ ruleId: 'pref_9', rejectedThen: 'old' }],
+    },
+    rulesReadError: null,
+    progressRun: { label: 'request-progress', lastRunAt: 'Dec 5' },
   },
 }
 
@@ -60,39 +78,77 @@ describe('ruleStrength', () => {
 })
 
 describe('parseRulesSnapshot', () => {
-  it('reads the nested payload and drops unusable rules', () => {
+  it('reads the official nested payload and drops unusable rules', () => {
     const snapshot = parseRulesSnapshot(payload, 1_000)
-    expect(snapshot?.rules).toHaveLength(1)
+    expect(snapshot?.rules).toHaveLength(2)
     expect(snapshot?.rules[0]?.scopeTier).toBe('project')
+    expect(snapshot?.rules[0]?.scopeName).toBe('dsh-claude-mem')
+    expect(snapshot?.rules[1]?.scopeTier).toBe('everywhere')
+    expect(snapshot?.rules[1]?.scopeName).toBe('')
     expect(snapshot?.rules[0]?.quotes).toHaveLength(1)
     expect(snapshot?.rules[0]?.quotesOmitted).toBe(2)
     expect(snapshot?.rulesFile?.approvedCount).toBe(1)
     expect(snapshot?.rulesLearning?.newSuggestions).toBe(29)
+    expect(snapshot?.rulesLearning?.closeToRejected).toEqual([{ ruleId: 'pref_9', rejectedThen: 'old' }])
+    expect(snapshot?.rulesReadError).toBeNull()
+    expect(snapshot?.progressRun?.label).toBe('request-progress')
     expect(snapshot?.fetchedAt).toBe(1_000)
   })
 
-  it('carries the ISO timestamps and the replacement pointer', () => {
+  it('carries the official fields of one rule', () => {
     const rule = parseRulesSnapshot(payload, 1_000)?.rules[0]
+    expect(rule?.scopeId).toBe('project:dsh-claude-mem')
     expect(rule?.latestAtIso).toBe('2026-12-05T05:00:00.000Z')
-    expect(rule?.replacedBy).toBe('pref_0')
-    expect(rule?.quotes[0]?.atIso).toBe('2026-12-05T05:00:00.000Z')
+    expect(rule?.replacedBy).toEqual({
+      ruleId: 'pref_0',
+      at: 'Dec 1, 2:00 pm',
+      atIso: '2026-12-01T06:00:00.000Z',
+    })
+    expect(rule?.quotes[0]).toEqual({
+      quote: '先出方案',
+      at: 'Dec 5, 1:00 pm',
+      kind: 'directive',
+      atIso: '2026-12-05T05:00:00.000Z',
+      where: 'prompt',
+    })
+    expect(rule?.mergeVersion).toBe('a'.repeat(64))
+    expect(rule?.similarTo).toEqual([{ ruleId: 'pref_2', score: 0.5, status: 'on', when: '', then: '其它规则' }])
+    expect(rule?.records?.[0]?.fact).toBe('your-prompt')
   })
 
   it('accepts a replacement pointer that arrives as a bare id', () => {
     const snapshot = parseRulesSnapshot({ rules: [{ id: 'pref_2', then: 'x', replacedBy: 'pref_3' }] }, 1)
-    expect(snapshot?.rules[0]?.replacedBy).toBe('pref_3')
+    expect(snapshot?.rules[0]?.replacedBy).toEqual({ ruleId: 'pref_3', at: null })
+  })
+
+  it('derives the scope from ruleScopes and falls back to the older fields', () => {
+    const withScopes = parseRulesSnapshot({
+      rules: [{ id: 'pref_a', then: 'x', scopeId: 'situation:review' }],
+      ruleScopes: [{ id: 'situation:review', tier: 'situation', name: '审阅时' }],
+    }, 1)?.rules[0]
+    expect(withScopes?.scopeTier).toBe('situation')
+    expect(withScopes?.scopeName).toBe('审阅时')
+    const older = parseRulesSnapshot({
+      rules: [{ id: 'pref_b', then: 'x', scopeId: 'project:old', scopeName: 'old' }],
+    }, 1)?.rules[0]
+    expect(older?.scopeTier).toBe('project')
+    expect(older?.scopeName).toBe('old')
   })
 
   it('leaves the optional fields off when the worker does not send them', () => {
     const rule = parseRulesSnapshot({ rules: [{ id: 'pref_2', then: 'x', quotes: [{ quote: 'q', at: 'Dec 1', kind: 'directive' }] }] }, 1)?.rules[0]
     expect(rule?.latestAtIso).toBeUndefined()
     expect(rule?.replacedBy).toBeUndefined()
+    expect(rule?.mergeVersion).toBeUndefined()
+    expect(rule?.similarTo).toBeUndefined()
+    expect(rule?.records).toBeUndefined()
     expect(rule?.quotes[0]?.atIso).toBeUndefined()
+    expect(rule?.quotes[0]?.where).toBeUndefined()
   })
 
   it('accepts a flat payload from earlier workers', () => {
     const snapshot = parseRulesSnapshot({ rules: payload.model.rules }, 5)
-    expect(snapshot?.rules).toHaveLength(1)
+    expect(snapshot?.rules).toHaveLength(2)
     expect(snapshot?.rulesFile).toBeNull()
   })
 
@@ -100,82 +156,5 @@ describe('parseRulesSnapshot', () => {
     expect(parseRulesSnapshot({ model: { requests: [] } })).toBeUndefined()
     expect(parseRulesSnapshot(null)).toBeUndefined()
     expect(parseRulesSnapshot('nope')).toBeUndefined()
-  })
-})
-
-function quote(text: string, at = 'Dec 1, 1:00 pm', atIso?: string): RuleQuote {
-  return { quote: text, at, kind: 'directive', ...(atIso === undefined ? {} : { atIso }) }
-}
-
-function rule(id: string, quotes: readonly RuleQuote[], replacedBy?: string): RuleView {
-  return {
-    id,
-    then: 'x',
-    when: '',
-    scopeTier: 'everywhere',
-    scopeName: '',
-    status: 'on',
-    setBy: 'approved',
-    kind: 'directive',
-    source: 'request-progress',
-    timesSeen: 1,
-    latestDaysAgo: 0,
-    latestAt: 'Dec 1',
-    quotes,
-    quotesOmitted: 0,
-    ...(replacedBy === undefined ? {} : { replacedBy }),
-  }
-}
-
-describe('collectRuleEvidence', () => {
-  it('reads the selection newest first and keeps one copy of a repeated quote', () => {
-    const rules = [
-      rule('pref_a', [quote('older', 'Dec 1, 1:00 pm', '2026-12-01T05:00:00.000Z')]),
-      rule('pref_b', [
-        quote('newer', 'Dec 5, 1:00 pm', '2026-12-05T05:00:00.000Z'),
-        quote('older', 'Dec 2, 1:00 pm', '2026-12-02T05:00:00.000Z'),
-      ]),
-    ]
-    const evidence = collectRuleEvidence(rules, ['pref_a', 'pref_b'])
-    expect(evidence.map(item => item.quote)).toEqual(['newer', 'older'])
-    expect(evidence.every(item => item.fromAncestor)).toBe(false)
-  })
-
-  it('climbs to the rules the selection replaced and marks their evidence', () => {
-    const rules = [
-      rule('pref_new', [quote('current', 'Dec 5, 1:00 pm', '2026-12-05T05:00:00.000Z')]),
-      rule('pref_old', [quote('superseded', 'Dec 1, 1:00 pm', '2026-12-01T05:00:00.000Z')], 'pref_new'),
-    ]
-    const evidence = collectRuleEvidence(rules, ['pref_new'])
-    expect(evidence.map(item => [item.quote, item.fromAncestor])).toEqual([['current', false], ['superseded', true]])
-  })
-
-  it('walks at most three generations above the selection', () => {
-    const rules = [
-      rule('gen0', [quote('e0')]),
-      rule('gen1', [quote('e1')], 'gen0'),
-      rule('gen2', [quote('e2')], 'gen1'),
-      rule('gen3', [quote('e3')], 'gen2'),
-      rule('gen4', [quote('e4')], 'gen3'),
-    ]
-    const evidence = collectRuleEvidence(rules, ['gen0'])
-    expect(evidence.map(item => item.quote)).toEqual(['e0', 'e1', 'e2', 'e3'])
-  })
-
-  it('stops at twelve distinct quotes', () => {
-    const many = Array.from({ length: 20 }, (_, index) => quote('q' + index, 'Dec 1', '2026-12-0' + ((index % 9) + 1) + 'T05:00:00.000Z'))
-    const evidence = collectRuleEvidence([rule('pref_a', many)], ['pref_a'])
-    expect(evidence).toHaveLength(12)
-  })
-
-  it('does not loop on a cycle in the chain', () => {
-    const rules = [rule('pref_a', [quote('a')], 'pref_b'), rule('pref_b', [quote('b')], 'pref_a')]
-    const evidence = collectRuleEvidence(rules, ['pref_a'])
-    expect(evidence.map(item => item.quote)).toEqual(['a', 'b'])
-  })
-
-  it('ignores ids that are not in the snapshot and can return nothing', () => {
-    expect(collectRuleEvidence([], ['missing'])).toEqual([])
-    expect(collectRuleEvidence([rule('pref_a', [quote('  ')])], ['pref_a'])).toEqual([])
   })
 })

@@ -19,18 +19,38 @@ export interface RuleQuote {
   /** The same moment as `at`, in ISO form: what ordering compares. */
   readonly atIso?: string
   readonly kind: string
+  readonly where?: string
+}
+
+/** The rule this one was replaced by, as claude-mem reports it. */
+export interface RuleReplacement {
+  readonly ruleId: string
+  readonly at: string | null
+  readonly atIso?: string
+}
+
+/** One rule claude-mem considers similar to this one. */
+export interface RuleSimilar {
+  readonly ruleId: string
+  readonly score: number
+  readonly semantic?: boolean
+  readonly status: string
+  readonly when: string
+  readonly then: string
 }
 
 /** One rule, flattened from the worker's record. */
 export interface RuleView {
   readonly id: string
+  readonly scopeId: string
   readonly then: string
   readonly when: string
+  /** UI-only derived scope tier, looked up from `ruleScopes` through `scopeId`. */
   readonly scopeTier: 'everywhere' | 'project' | 'situation'
+  /** UI-only derived scope name, looked up from `ruleScopes` through `scopeId`. */
   readonly scopeName: string
   readonly status: string
   readonly setBy: string
-  readonly kind: string
   readonly source: string
   readonly timesSeen: number
   readonly latestDaysAgo: number
@@ -38,9 +58,13 @@ export interface RuleView {
   /** The same moment as `latestAt`, in ISO form. */
   readonly latestAtIso?: string
   /** The rule that replaced this one, when the chain has moved on. */
-  readonly replacedBy?: string
+  readonly replacedBy?: RuleReplacement
   readonly quotes: readonly RuleQuote[]
   readonly quotesOmitted: number
+  /** Version of the rule the merge request carries back as `sourceVersions`. */
+  readonly mergeVersion?: string
+  readonly similarTo?: readonly RuleSimilar[]
+  readonly records?: readonly Record<string, unknown>[]
 }
 
 /** One scope a rule can sit in. */
@@ -62,6 +86,7 @@ export interface RulesLearningView {
   readonly preferencesFound: number
   readonly newSuggestions: number
   readonly reviewsRead: number
+  readonly closeToRejected?: readonly Record<string, unknown>[]
 }
 
 /** Everything one tab render needs. */
@@ -70,6 +95,8 @@ export interface RulesSnapshot {
   readonly ruleScopes: readonly RuleScopeView[]
   readonly rulesFile: RulesFileView | null
   readonly rulesLearning: RulesLearningView | null
+  readonly rulesReadError?: string | null
+  readonly progressRun?: Record<string, unknown> | null
   readonly fetchedAt: number
 }
 
@@ -102,7 +129,56 @@ function quotesOf(value: unknown): RuleQuote[] {
     const quote = text(item?.quote)
     if (quote.length === 0) continue
     const atIso = text(item?.atIso)
-    out.push({ quote, at: text(item?.at), kind: text(item?.kind), ...(atIso.length === 0 ? {} : { atIso }) })
+    const where = text(item?.where)
+    out.push({
+      quote,
+      at: text(item?.at),
+      kind: text(item?.kind),
+      ...(atIso.length === 0 ? {} : { atIso }),
+      ...(where.length === 0 ? {} : { where }),
+    })
+  }
+  return out
+}
+
+function replacementOf(value: unknown): RuleReplacement | undefined {
+  if (typeof value === 'string') return value.length > 0 ? { ruleId: value, at: null } : undefined
+  const item = record(value)
+  if (item === undefined) return undefined
+  const ruleId = text(item.ruleId)
+  if (ruleId.length === 0) return undefined
+  const at = typeof item.at === 'string' ? item.at : null
+  const atIso = text(item.atIso)
+  return { ruleId, at, ...(atIso.length === 0 ? {} : { atIso }) }
+}
+
+function similarToOf(value: unknown): RuleSimilar[] | undefined {
+  if (!Array.isArray(value)) return undefined
+  const out: RuleSimilar[] = []
+  for (const entry of value) {
+    const item = record(entry)
+    if (item === undefined) continue
+    const ruleId = text(item.ruleId)
+    const score = typeof item.score === 'number' && Number.isFinite(item.score) ? item.score : undefined
+    if (ruleId.length === 0 || score === undefined) continue
+    out.push({
+      ruleId,
+      score,
+      ...(item.semantic === true ? { semantic: true } : {}),
+      status: text(item.status),
+      when: text(item.when),
+      then: text(item.then),
+    })
+  }
+  return out.length === 0 ? undefined : out
+}
+
+function recordsOf(value: unknown): Record<string, unknown>[] | undefined {
+  if (!Array.isArray(value)) return undefined
+  const out: Record<string, unknown>[] = []
+  for (const entry of value) {
+    const item = record(entry)
+    if (item !== undefined) out.push(item)
   }
   return out
 }
@@ -127,33 +203,43 @@ export function ruleStrength(timesSeen: number, latestDaysAgo: number): RuleStre
 }
 
 /** Read one rule record, or undefined when it has no id or text to show. */
-function ruleOf(value: unknown): RuleView | undefined {
+function ruleOf(value: unknown, scopes: ReadonlyMap<string, RuleScopeView>): RuleView | undefined {
   const item = record(value)
   if (item === undefined) return undefined
   const id = text(item.id)
   const then = text(item.then)
   if (id.length === 0 || then.length === 0) return undefined
-  const scopeName = text(item.scopeName)
+  const scopeId = text(item.scopeId)
+  const rawScopeName = text(item.scopeName)
+  const scope = scopes.get(scopeId)
+  const scopeTier = scope?.tier ?? tierOf(scopeId, rawScopeName)
+  const scopeNameRaw = scope !== undefined ? scope.name : rawScopeName
+  const scopeName = scopeTier === 'everywhere' || scopeNameRaw === 'Everywhere' ? '' : scopeNameRaw
   const latestAtIso = text(item.latestAtIso)
-  // The worker publishes { ruleId }, but an earlier release may send the bare id.
-  const replacedBy = typeof item.replacedBy === 'string' ? item.replacedBy : text(record(item.replacedBy)?.ruleId)
+  const replacedBy = replacementOf(item.replacedBy)
+  const mergeVersion = text(item.mergeVersion)
+  const similarTo = similarToOf(item.similarTo)
+  const records = recordsOf(item.records)
   return {
     id,
+    scopeId,
     then,
     when: text(item.when),
-    scopeTier: tierOf(text(item.scopeId), scopeName),
-    scopeName: scopeName === 'Everywhere' ? '' : scopeName,
+    scopeTier,
+    scopeName,
     status: text(item.status),
     setBy: text(item.setBy),
-    kind: text(item.kind),
     source: text(item.source),
     timesSeen: count(item.timesSeen),
     latestDaysAgo: count(item.latestDaysAgo),
     latestAt: text(item.latestAt),
     ...(latestAtIso.length === 0 ? {} : { latestAtIso }),
-    ...(replacedBy === undefined || replacedBy.length === 0 ? {} : { replacedBy }),
+    ...(replacedBy === undefined ? {} : { replacedBy }),
     quotes: quotesOf(item.quotes),
     quotesOmitted: count(item.quotesOmitted),
+    ...(mergeVersion.length === 0 ? {} : { mergeVersion }),
+    ...(similarTo === undefined ? {} : { similarTo }),
+    ...(records === undefined ? {} : { records }),
   }
 }
 
@@ -182,10 +268,17 @@ function fileOf(value: unknown): RulesFileView | null {
 function learningOf(value: unknown): RulesLearningView | null {
   const item = record(value)
   if (item === undefined) return null
+  const closeToRejected = Array.isArray(item.closeToRejected)
+    ? item.closeToRejected.flatMap(entry => {
+      const entryItem = record(entry)
+      return entryItem === undefined ? [] : [entryItem]
+    })
+    : undefined
   return {
     preferencesFound: count(item.preferencesFound),
     newSuggestions: count(item.newSuggestions),
     reviewsRead: count(item.reviewsRead),
+    ...(closeToRejected === undefined ? {} : { closeToRejected }),
   }
 }
 
@@ -207,108 +300,20 @@ export function parseRulesSnapshot(raw: unknown, now = Date.now()): RulesSnapsho
   const rules = model.rules
   if (!Array.isArray(rules)) return undefined
   const scopes = Array.isArray(model.ruleScopes) ? model.ruleScopes : []
+  const ruleScopes = scopes.map(scopeOf).filter((scope): scope is RuleScopeView => scope !== undefined)
+  const scopeMap = new Map(ruleScopes.map(scope => [scope.id, scope]))
+  const rulesReadError = typeof model.rulesReadError === 'string'
+    ? model.rulesReadError
+    : model.rulesReadError === null ? null : undefined
+  const progressRunItem = record(model.progressRun)
+  const progressRun = model.progressRun === null ? null : progressRunItem
   return {
-    rules: rules.map(ruleOf).filter((rule): rule is RuleView => rule !== undefined),
-    ruleScopes: scopes.map(scopeOf).filter((scope): scope is RuleScopeView => scope !== undefined),
+    rules: rules.map(rule => ruleOf(rule, scopeMap)).filter((rule): rule is RuleView => rule !== undefined),
+    ruleScopes,
     rulesFile: fileOf(model.rulesFile),
     rulesLearning: learningOf(model.rulesLearning),
+    ...(rulesReadError === undefined ? {} : { rulesReadError }),
+    ...(progressRun === undefined ? {} : { progressRun }),
     fetchedAt: now,
   }
 }
-
-/** How many generations above the selected rules the evidence walk may climb. */
-export const EVIDENCE_MAX_DEPTH = 3
-
-/** How many distinct quotes one merge offers as evidence. */
-export const EVIDENCE_LIMIT = 12
-
-/** One distinct quote offered as evidence for a merge. */
-export interface RuleEvidence {
-  readonly quote: string
-  readonly at: string
-  /** The same moment as `at`, in ISO form: what ordering compares. */
-  readonly atIso?: string
-  readonly kind: string
-  /** True when the quote came from a rule the selection replaced, not from the selection itself. */
-  readonly fromAncestor: boolean
-}
-
-function quotedAt(quote: RuleQuote): number {
-  const parsed = quote.atIso === undefined ? Number.NaN : Date.parse(quote.atIso)
-  return Number.isFinite(parsed) ? parsed : 0
-}
-
-/**
- * Collect the distinct quotes behind a selection of rules.
- *
- * A merged rule inherits the evidence of every rule it replaces, so the walk
- * follows `replacedBy` backwards: the selected rules are the first layer, then
- * the rules that named them as their replacement, and so on. Each layer is read
- * newest-first and stops as soon as `limit` distinct quotes are in hand or
- * `maxDepth` generations have been walked; a shared `visited` set keeps a
- * corrupt cycle from looping. Only quotes are inherited — a superseded rule's
- * own `when`/`then` stays out, so a requirement the owner already edited away
- * cannot come back through the chain.
- * @param rules - every rule in the snapshot, replaced ones included.
- * @param sourceIds - the rules the merge was started from.
- * @param maxDepth - how many generations above the selection to walk.
- * @param limit - the most distinct quotes to return.
- * @returns the quotes, each once, parents marked with `fromAncestor`.
- */
-export function collectRuleEvidence(
-  rules: readonly RuleView[],
-  sourceIds: readonly string[],
-  maxDepth = EVIDENCE_MAX_DEPTH,
-  limit = EVIDENCE_LIMIT,
-): RuleEvidence[] {
-  const byId = new Map(rules.map(rule => [rule.id, rule]))
-  // A rule's replacement names it as replaced, so the edge points from the older
-  // rule to the newer one and the walk follows it the other way.
-  const ancestors = new Map<string, RuleView[]>()
-  for (const rule of rules) {
-    const target = rule.replacedBy
-    if (target === undefined || target.length === 0) continue
-    const list = ancestors.get(target)
-    if (list === undefined) ancestors.set(target, [rule])
-    else list.push(rule)
-  }
-  const evidence: RuleEvidence[] = []
-  const seen = new Set<string>()
-  const visited = new Set<string>()
-  let layer: RuleView[] = []
-  for (const id of sourceIds) {
-    const rule = byId.get(id)
-    if (rule === undefined || visited.has(rule.id)) continue
-    visited.add(rule.id)
-    layer.push(rule)
-  }
-  for (let depth = 0; depth <= maxDepth && layer.length > 0; depth += 1) {
-    const quotes: RuleQuote[] = []
-    for (const rule of layer) quotes.push(...rule.quotes)
-    quotes.sort((a, b) => quotedAt(b) - quotedAt(a))
-    for (const quote of quotes) {
-      const key = quote.quote.trim()
-      if (key.length === 0 || seen.has(key)) continue
-      seen.add(key)
-      evidence.push({
-        quote: quote.quote,
-        at: quote.at,
-        kind: quote.kind,
-        fromAncestor: depth > 0,
-        ...(quote.atIso === undefined ? {} : { atIso: quote.atIso }),
-      })
-      if (evidence.length >= limit) return evidence
-    }
-    const next: RuleView[] = []
-    for (const rule of layer) {
-      for (const ancestor of ancestors.get(rule.id) ?? []) {
-        if (visited.has(ancestor.id)) continue
-        visited.add(ancestor.id)
-        next.push(ancestor)
-      }
-    }
-    layer = next
-  }
-  return evidence
-}
-
