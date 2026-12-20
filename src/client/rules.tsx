@@ -13,7 +13,7 @@ import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react
 import type { ReactNode } from 'react'
 import { Button, Input, Switch, Tooltip } from '@deepseek-ai/dsh-client-ui-primitives'
 import type { ConfigPageForm } from '@deepseek-ai/dsh-client-ui-plugin-manager/client'
-import { ruleStrength, type RuleView, type RulesSnapshot } from '../rules-view.js'
+import { hasMergePair, mergeChangeFor, ruleSelectableForMerge, ruleStrength, type RuleView, type RulesSnapshot } from '../rules-view.js'
 import { ChevronDownIcon, ChevronUpIcon } from './icon.js'
 import type { Translate } from './messages.js'
 
@@ -553,9 +553,10 @@ function RuleCard({ rule, inUse, enabled, t, busy, onOpen, onToggle, onDismiss, 
   onToggle: (next: boolean) => void
   onDismiss: () => void
   /** Merge mode: the card picks itself instead of opening its actions. */
-  select?: { readonly selected: boolean; readonly onToggle: () => void } | undefined
+  select?: { readonly selected: boolean; readonly disabled?: boolean; readonly onToggle: () => void } | undefined
 }): JSX.Element {
   const picked = select !== undefined && select.selected
+  const selectDisabled = select?.disabled === true
   const strength = ruleStrength(rule.timesSeen, rule.latestDaysAgo)
   const strengthLabel = strength === 'strong' ? t('rulesStrengthStrong') : strength === 'steady' ? t('rulesStrengthSteady') : t('rulesStrengthLight')
   const ago = rule.latestDaysAgo === 0 ? t('rulesAgoToday') : rule.latestDaysAgo === 1 ? t('rulesAgoYesterday') : t('rulesAgoDays', { count: Math.round(rule.latestDaysAgo) })
@@ -569,13 +570,14 @@ function RuleCard({ rule, inUse, enabled, t, busy, onOpen, onToggle, onDismiss, 
         // card kept a dark edge after it was deselected or merge mode ended.
         borderColor: picked ? 'var(--dsw-alias-brand-primary)' : 'var(--dsw-alias-border-l2)',
         background: picked ? 'color-mix(in srgb, var(--dsw-alias-brand-primary) 6%, var(--dsw-alias-bg-layer-1))' : 'var(--dsw-alias-bg-layer-1)',
-        cursor: 'pointer',
+        cursor: selectDisabled ? 'not-allowed' : 'pointer',
+        opacity: selectDisabled ? 0.55 : 1,
       }}
-      onClick={select === undefined ? onOpen : select.onToggle}
+      onClick={select === undefined ? onOpen : selectDisabled ? undefined : select.onToggle}
     >
       <div style={styles.top}>
         {select === undefined ? null : (
-          <span role="checkbox" aria-checked={select.selected} aria-label={rule.then}>
+          <span role="checkbox" aria-checked={select.selected} aria-disabled={selectDisabled || undefined} aria-label={rule.then}>
             <CheckMark checked={select.selected} />
           </span>
         )}
@@ -641,17 +643,20 @@ function MergeDialog({ all, sourceIds, projects, t, busy, onCancel, onConfirm }:
   t: Translate
   busy: boolean
   onCancel: () => void
-  onConfirm: (rule: { scopeTier: string; scopeName: string; when: string; then: string }) => void
+  onConfirm: (rule: { scopeTier: RuleView['scopeTier']; scopeName: string; when: string; then: string }) => void
 }): JSX.Element {
   const sources = sourceIds.map(id => all.find(rule => rule.id === id)).filter((rule): rule is RuleView => rule !== undefined)
   const quoteCount = sources.reduce((count, rule) => count + rule.quotes.length, 0)
+  // Merge sources share one scope and trigger, so those fields are locked to the
+  // first source; only the merged requirement is edited.
+  const anchor = sources[0]
   // The longest requirement is the one that carries the most detail, so it is the
   // text the editor starts from.
   const seed = sources.reduce<RuleView | undefined>((best, rule) => (best === undefined || rule.then.length > best.then.length ? rule : best), undefined)
-  const [tier, setTier] = useState<RuleView['scopeTier']>(seed?.scopeTier ?? 'everywhere')
-  const [project, setProject] = useState(seed !== undefined && seed.scopeTier === 'project' && seed.scopeName.length > 0 ? seed.scopeName : (projects[0] ?? ''))
-  const [situation, setSituation] = useState(seed !== undefined && seed.scopeTier === 'situation' ? seed.scopeName : '')
-  const [when, setWhen] = useState(seed?.when ?? '')
+  const tier = anchor?.scopeTier ?? 'everywhere'
+  const project = anchor !== undefined && anchor.scopeTier === 'project' && anchor.scopeName.length > 0 ? anchor.scopeName : (projects[0] ?? '')
+  const situation = anchor !== undefined && anchor.scopeTier === 'situation' ? anchor.scopeName : ''
+  const when = anchor?.when ?? ''
   const [then, setThen] = useState(seed?.then ?? '')
   const area = useRef<HTMLTextAreaElement | null>(null)
 
@@ -709,13 +714,7 @@ function MergeDialog({ all, sourceIds, projects, t, busy, onCancel, onConfirm }:
                         size="sm"
                         variant="ghost"
                         disabled={busy}
-                        onClick={() => {
-                          setTier(rule.scopeTier)
-                          setWhen(rule.when)
-                          setThen(rule.then)
-                          if (rule.scopeTier === 'project' && rule.scopeName.length > 0) setProject(rule.scopeName)
-                          if (rule.scopeTier === 'situation') setSituation(rule.scopeName)
-                        }}
+                        onClick={() => setThen(rule.then)}
                       >
                         {t('rulesMergeTake')}
                       </Button>
@@ -744,7 +743,7 @@ function MergeDialog({ all, sourceIds, projects, t, busy, onCancel, onConfirm }:
           <div style={styles.form}>
             <label style={styles.field}>
               <span style={styles.fieldLabel}>{t('rulesScopeLabel')}</span>
-              <select style={{ ...styles.fieldBox, fontFamily: 'inherit', height: 32, padding: '0 8px' }} value={tier} onChange={event => setTier(event.target.value as RuleView['scopeTier'])}>
+              <select disabled style={{ ...styles.fieldBox, fontFamily: 'inherit', height: 32, padding: '0 8px' }} value={tier} onChange={() => undefined}>
                 <option value="everywhere">{t('rulesScopeEveryone')}</option>
                 <option value="project">{t('rulesScopeProjectOption')}</option>
                 <option value="situation">{t('rulesScopeSituationOption')}</option>
@@ -753,7 +752,7 @@ function MergeDialog({ all, sourceIds, projects, t, busy, onCancel, onConfirm }:
             {tier === 'project' ? (
               <label style={styles.field}>
                 <span style={styles.fieldLabel}>{t('rulesProjectLabel')}<RequiredMark /></span>
-                <select required style={{ ...styles.fieldBox, fontFamily: 'inherit', height: 32, padding: '0 8px' }} value={project} onChange={event => setProject(event.target.value)}>
+                <select required disabled style={{ ...styles.fieldBox, fontFamily: 'inherit', height: 32, padding: '0 8px' }} value={project} onChange={() => undefined}>
                   {projects.map(name => <option key={name} value={name}>{name}</option>)}
                 </select>
               </label>
@@ -761,7 +760,7 @@ function MergeDialog({ all, sourceIds, projects, t, busy, onCancel, onConfirm }:
             {tier === 'situation' ? (
               <label style={styles.field}>
                 <span style={styles.fieldLabel}>{t('rulesSituationLabel')}<RequiredMark /></span>
-                <Input required value={situation} placeholder={t('rulesSituationPlaceholder')} onChange={event => setSituation(event.target.value)} />
+                <Input required disabled value={situation} placeholder={t('rulesSituationPlaceholder')} onChange={() => undefined} />
               </label>
             ) : null}
             <label style={styles.field}>
@@ -769,7 +768,7 @@ function MergeDialog({ all, sourceIds, projects, t, busy, onCancel, onConfirm }:
                 {t('rulesWhenLabel')}
                 <span style={{ marginLeft: 8, fontWeight: 400, color: overWhen ? '#b45309' : 'var(--dsw-alias-label-tertiary)' }}>{when.trim().length}/{WHEN_LIMIT}</span>
               </span>
-              <Input value={when} placeholder={t('rulesWhenPlaceholder')} onChange={event => setWhen(event.target.value)} />
+              <Input disabled value={when} placeholder={t('rulesWhenPlaceholder')} onChange={() => undefined} />
             </label>
             <label style={styles.field}>
               <span style={styles.fieldLabel}>
@@ -957,30 +956,35 @@ export function RulesTab({ t, form }: { t: Translate; form?: ConfigPageForm | un
 
   /** Add or remove one rule from the merge selection. */
   const togglePicked = useCallback((id: string): void => {
-    setPicked(previous => previous.includes(id) ? previous.filter(item => item !== id) : [...previous, id])
-  }, [])
+    setPicked(previous => {
+      if (previous.includes(id)) return previous.filter(item => item !== id)
+      if (load.kind !== 'ready') return previous
+      const current = load.snapshot.rules
+      const rule = current.find(item => item.id === id)
+      if (rule === undefined) return previous
+      const anchor = previous.length > 0 ? current.find(item => item.id === previous[0]) : undefined
+      return ruleSelectableForMerge(rule, anchor) ? [...previous, id] : previous
+    })
+  }, [load])
 
   /** Write one merge, then leave merge mode and hold the new rule at the top. */
-  const mergeRules = useCallback(async (rule: { scopeTier: string; scopeName: string; when: string; then: string }): Promise<void> => {
+  const mergeRules = useCallback(async (rule: { scopeTier: RuleView['scopeTier']; scopeName: string; when: string; then: string }): Promise<void> => {
     if (load.kind !== 'ready') {
       showToast(t('rulesMergeFailed'))
       return
     }
-    const sourceVersions: string[] = []
-    for (const id of picked) {
-      const source = load.snapshot.rules.find(item => item.id === id)
-      if (source?.mergeVersion === undefined) {
-        showToast(t('rulesMergeFailed'))
-        return
-      }
-      sourceVersions.push(source.mergeVersion)
+    const sources = picked.map(id => load.snapshot.rules.find(item => item.id === id)).filter((source): source is RuleView => source !== undefined)
+    const change = sources.length === picked.length ? mergeChangeFor(sources, rule) : undefined
+    if (change === undefined) {
+      showToast(t('rulesMergeFailed'))
+      return
     }
     setBusy(true)
     try {
       const response = await fetch(RULES_PATH, {
         method: 'POST',
         headers: { 'content-type': 'application/json', accept: 'application/json' },
-        body: JSON.stringify({ action: 'merge', sourceRuleIds: picked, sourceVersions, rule }),
+        body: JSON.stringify(change),
       })
       const payload = await response.json() as { ok?: boolean; savedRuleId?: string; snapshot?: RulesSnapshot; message?: string }
       if (payload.ok === true && typeof payload.savedRuleId === 'string') {
@@ -1053,8 +1057,9 @@ export function RulesTab({ t, form }: { t: Translate; form?: ConfigPageForm | un
   ])]
   const suggested = rules.filter(rule => rule.status === 'suggested').sort(byRequests)
   const dismissed = rules.filter(rule => rule.status === 'dismissed').sort(byRequests)
-  /** What a merge may take: approved rules, on or off, and the waiting suggestions. */
-  const mergeable = inUse.length + suggested.length
+  /** Whether at least one compatible pair of mergeable rules exists. */
+  const mergeable = hasMergePair(rules)
+  const pickedReady = picked.length >= 2 && picked.every(id => rules.some(rule => rule.id === id && rule.mergeVersion !== undefined))
 
   const section = (key: 'inUse' | 'suggest', list: readonly RuleView[], open: boolean, setOpen: (next: boolean) => void, empty: string, inUseCard: boolean): JSX.Element => {
     const onCount = list.filter(rule => rule.status === 'on').length
@@ -1069,6 +1074,7 @@ export function RulesTab({ t, form }: { t: Translate; form?: ConfigPageForm | un
     // The filter runs on the same list in both states: it never expands or collapses
     // the section by itself, it only narrows what that section shows.
     const needle = query.trim().toLowerCase()
+    const pickedAnchor = picked.length > 0 ? rules.find(rule => rule.id === picked[0]) : undefined
     const visible = needle.length === 0
       ? list
       : list.filter(rule => (rule.then + ' ' + rule.when).toLowerCase().includes(needle))
@@ -1090,7 +1096,7 @@ export function RulesTab({ t, form }: { t: Translate; form?: ConfigPageForm | un
                 size="sm"
                 variant={mergeMode ? 'primary' : 'ghost'}
                 aria-label={t('rulesMerge')}
-                disabled={!mergeMode && mergeable < 2}
+                disabled={!mergeMode && !mergeable}
                 onClick={() => {
                   if (mergeMode) {
                     setMergeMode(false)
@@ -1173,7 +1179,11 @@ export function RulesTab({ t, form }: { t: Translate; form?: ConfigPageForm | un
                   enabled={rule.status === 'on'}
                   t={t}
                   busy={busy}
-                  select={mergeMode ? { selected: picked.includes(rule.id), onToggle: () => togglePicked(rule.id) } : undefined}
+                  select={mergeMode ? {
+                    selected: picked.includes(rule.id),
+                    disabled: !picked.includes(rule.id) && !ruleSelectableForMerge(rule, pickedAnchor),
+                    onToggle: () => togglePicked(rule.id),
+                  } : undefined}
                   onOpen={() => setEditing(rule)}
                   onToggle={next => void apply(
                     { action: inUseCard ? (next ? 'turn-on' : 'turn-off') : 'approve', ruleId: rule.id },
@@ -1237,7 +1247,7 @@ export function RulesTab({ t, form }: { t: Translate; form?: ConfigPageForm | un
       {mergeMode ? (
         <div style={styles.mergeBar}>
           <span style={styles.mergeBarText}>{t('rulesMergePicked', { count: picked.length })}</span>
-          <Button size="sm" variant="primary" disabled={busy || picked.length < 2} onClick={() => setMerging(true)}>{t('rulesMergeGo', { count: picked.length })}</Button>
+          <Button size="sm" variant="primary" disabled={busy || !pickedReady} onClick={() => setMerging(true)}>{t('rulesMergeGo', { count: picked.length })}</Button>
           <Button size="sm" variant="outline" disabled={busy || picked.length === 0} onClick={() => setPicked([])}>{t('rulesMergeClear')}</Button>
           <Button size="sm" variant="ghost" onClick={() => { setMergeMode(false); setPicked([]) }}>{t('rulesMergeCancel')}</Button>
         </div>
