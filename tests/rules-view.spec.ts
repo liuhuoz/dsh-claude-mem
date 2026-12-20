@@ -1,5 +1,16 @@
 import { describe, expect, it } from 'vitest'
-import { parseRulesSnapshot, ruleScore, ruleStrength } from '../src/rules-view.ts'
+import {
+  fileRulePaths,
+  hasMergePair,
+  mergeChangeFor,
+  parseRulesSnapshot,
+  ruleMergeable,
+  ruleScore,
+  ruleSelectableForMerge,
+  ruleStrength,
+  sameMergeGroup,
+  type RuleView,
+} from '../src/rules-view.ts'
 
 const payload = {
   model: {
@@ -121,18 +132,18 @@ describe('parseRulesSnapshot', () => {
     expect(snapshot?.rules[0]?.replacedBy).toEqual({ ruleId: 'pref_3', at: null })
   })
 
-  it('derives the scope from ruleScopes and falls back to the older fields', () => {
+  it('derives the scope from ruleScopes', () => {
     const withScopes = parseRulesSnapshot({
       rules: [{ id: 'pref_a', then: 'x', scopeId: 'situation:review' }],
       ruleScopes: [{ id: 'situation:review', tier: 'situation', name: '审阅时' }],
     }, 1)?.rules[0]
     expect(withScopes?.scopeTier).toBe('situation')
     expect(withScopes?.scopeName).toBe('审阅时')
-    const older = parseRulesSnapshot({
+    const unlisted = parseRulesSnapshot({
       rules: [{ id: 'pref_b', then: 'x', scopeId: 'project:old', scopeName: 'old' }],
     }, 1)?.rules[0]
-    expect(older?.scopeTier).toBe('project')
-    expect(older?.scopeName).toBe('old')
+    expect(unlisted?.scopeTier).toBe('project')
+    expect(unlisted?.scopeName).toBe('')
   })
 
   it('leaves the optional fields off when the worker does not send them', () => {
@@ -156,5 +167,71 @@ describe('parseRulesSnapshot', () => {
     expect(parseRulesSnapshot({ model: { requests: [] } })).toBeUndefined()
     expect(parseRulesSnapshot(null)).toBeUndefined()
     expect(parseRulesSnapshot('nope')).toBeUndefined()
+  })
+})
+
+function viewRule(overrides: Partial<RuleView> = {}): RuleView {
+  return {
+    id: 'pref_a',
+    scopeId: 'everywhere',
+    then: 'x',
+    when: '',
+    scopeTier: 'everywhere',
+    scopeName: '',
+    status: 'on',
+    setBy: 'approved',
+    source: 'request-progress',
+    timesSeen: 1,
+    latestDaysAgo: 0,
+    latestAt: 'Dec 1',
+    quotes: [],
+    quotesOmitted: 0,
+    mergeVersion: 'a'.repeat(64),
+    ...overrides,
+  }
+}
+
+describe('merge helpers', () => {
+  it('normalizes file triggers and requires the same scope', () => {
+    expect(sameMergeGroup(
+      { scopeTier: 'project', scopeName: 'repo', when: 'files: b.ts, a.ts' },
+      { scopeTier: 'project', scopeName: 'repo', when: 'files: a.ts，b.ts' },
+    )).toBe(true)
+    expect(sameMergeGroup(
+      { scopeTier: 'project', scopeName: 'repo', when: 'files: a.ts' },
+      { scopeTier: 'project', scopeName: 'repo', when: 'files: b.ts' },
+    )).toBe(false)
+    expect(fileRulePaths('files: ../bad')).toEqual([])
+  })
+
+  it('requires a merge version, an eligible status and a matching anchor', () => {
+    expect(ruleMergeable(viewRule())).toBe(true)
+    expect(ruleMergeable(viewRule({ mergeVersion: undefined }))).toBe(false)
+    expect(ruleMergeable(viewRule({ status: 'dismissed' }))).toBe(false)
+    const anchor = viewRule({ scopeId: 'project:repo', scopeTier: 'project', scopeName: 'repo', when: 'w' })
+    expect(ruleSelectableForMerge(viewRule({ id: 'pref_b', scopeId: 'project:repo', scopeTier: 'project', scopeName: 'repo', when: 'w' }), anchor)).toBe(true)
+    expect(ruleSelectableForMerge(viewRule({ id: 'pref_b', scopeId: 'global', when: 'w' }), anchor)).toBe(false)
+  })
+
+  it('finds at least one compatible merge pair', () => {
+    expect(hasMergePair([viewRule(), viewRule({ id: 'pref_b', scopeId: 'project:repo', scopeTier: 'project', scopeName: 'repo' })])).toBe(false)
+    expect(hasMergePair([viewRule(), viewRule({ id: 'pref_b' })])).toBe(true)
+    expect(hasMergePair([viewRule(), viewRule({ id: 'pref_b', mergeVersion: undefined })])).toBe(false)
+  })
+
+  it('builds a merge change without quotes', () => {
+    const change = mergeChangeFor(
+      [viewRule({ id: 'pref_a' }), viewRule({ id: 'pref_b', mergeVersion: 'b'.repeat(64) })],
+      { scopeTier: 'everywhere', scopeName: '', when: '', then: 'merged' },
+    )
+    expect(change).toEqual({
+      action: 'merge',
+      sourceRuleIds: ['pref_a', 'pref_b'],
+      sourceVersions: ['a'.repeat(64), 'b'.repeat(64)],
+      rule: { scopeTier: 'everywhere', scopeName: '', when: '', then: 'merged' },
+    })
+    expect(change !== undefined && 'quotes' in change).toBe(false)
+    expect(mergeChangeFor([viewRule()], { scopeTier: 'everywhere', scopeName: '', when: '', then: 'x' })).toBeUndefined()
+    expect(mergeChangeFor([viewRule(), viewRule({ id: 'pref_b', mergeVersion: undefined })], { scopeTier: 'everywhere', scopeName: '', when: '', then: 'x' })).toBeUndefined()
   })
 })

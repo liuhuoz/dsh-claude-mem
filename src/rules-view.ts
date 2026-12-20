@@ -103,6 +103,13 @@ export interface RulesSnapshot {
 /** The tiers a rule can belong to, in the order the file groups them. */
 export const RULE_TIERS = ['everywhere', 'project', 'situation'] as const
 
+/** The parts of a rule that decide whether two rules can be merged. */
+export interface MergeScope {
+  readonly scopeTier: 'everywhere' | 'project' | 'situation'
+  readonly scopeName: string
+  readonly when: string
+}
+
 function record(value: unknown): Record<string, unknown> | undefined {
   return value !== null && typeof value === 'object' && !Array.isArray(value) ? value as Record<string, unknown> : undefined
 }
@@ -115,10 +122,9 @@ function count(value: unknown): number {
   return typeof value === 'number' && Number.isFinite(value) ? value : 0
 }
 
-function tierOf(scopeId: string, scopeName: string): 'everywhere' | 'project' | 'situation' {
+function tierOf(scopeId: string): 'everywhere' | 'project' | 'situation' {
   const head = scopeId.split(':')[0]
-  if (head === 'project' || head === 'situation') return head
-  return scopeName.length > 0 && scopeName !== 'Everywhere' ? 'project' : 'everywhere'
+  return head === 'project' || head === 'situation' ? head : 'everywhere'
 }
 
 function quotesOf(value: unknown): RuleQuote[] {
@@ -210,11 +216,9 @@ function ruleOf(value: unknown, scopes: ReadonlyMap<string, RuleScopeView>): Rul
   const then = text(item.then)
   if (id.length === 0 || then.length === 0) return undefined
   const scopeId = text(item.scopeId)
-  const rawScopeName = text(item.scopeName)
   const scope = scopes.get(scopeId)
-  const scopeTier = scope?.tier ?? tierOf(scopeId, rawScopeName)
-  const scopeNameRaw = scope !== undefined ? scope.name : rawScopeName
-  const scopeName = scopeTier === 'everywhere' || scopeNameRaw === 'Everywhere' ? '' : scopeNameRaw
+  const scopeTier = scope?.tier ?? tierOf(scopeId)
+  const scopeName = scopeTier === 'everywhere' ? '' : scope?.name ?? ''
   const latestAtIso = text(item.latestAtIso)
   const replacedBy = replacementOf(item.replacedBy)
   const mergeVersion = text(item.mergeVersion)
@@ -315,5 +319,84 @@ export function parseRulesSnapshot(raw: unknown, now = Date.now()): RulesSnapsho
     ...(rulesReadError === undefined ? {} : { rulesReadError }),
     ...(progressRun === undefined ? {} : { progressRun }),
     fetchedAt: now,
+  }
+}
+
+/** Parse the `files:` paths of a file rule, or null for any other condition. */
+export function fileRulePaths(when: string): string[] | null {
+  const match = /^files\s*[:：](.*)$/is.exec(when.trim())
+  if (match === null) return null
+  const paths = (match[1] ?? '').split(/[,，]/).map(part => part.trim().replaceAll('\\', '/').replace(/^\.\//, ''))
+  const invalid = paths.length > 12 || paths.some(part => part.length === 0 || part.length > 300 || /[:\r\n\0\[\]{}]/.test(part) || part.split('/').some(segment => segment.length === 0 || segment === '.' || segment === '..' || (segment.includes('**') && segment !== '**')))
+  if (invalid) return []
+  return [...new Set(paths)].sort()
+}
+
+/** The scope and trigger two merge sources must share. */
+export function mergeGroupKey(rule: MergeScope): string {
+  const when = rule.when.trim()
+  return JSON.stringify([
+    rule.scopeTier,
+    rule.scopeTier === 'everywhere' ? '' : rule.scopeName.trim(),
+    fileRulePaths(when) ?? when,
+  ])
+}
+
+/** Whether two rules may be merged together. */
+export function sameMergeGroup(left: MergeScope, right: MergeScope): boolean {
+  return mergeGroupKey(left) === mergeGroupKey(right)
+}
+
+/** Whether a rule carries everything a merge source needs. */
+export function ruleMergeable(rule: RuleView): boolean {
+  return (rule.status === 'on' || rule.status === 'off' || rule.status === 'suggested') && rule.mergeVersion !== undefined
+}
+
+/** Whether a rule can be added beside the first picked source. */
+export function ruleSelectableForMerge(rule: RuleView, anchor: RuleView | undefined): boolean {
+  return ruleMergeable(rule) && (anchor === undefined || sameMergeGroup(rule, anchor))
+}
+
+/** Whether at least two mergeable rules share a scope and trigger. */
+export function hasMergePair(rules: readonly RuleView[]): boolean {
+  const eligible = rules.filter(ruleMergeable)
+  for (let left = 0; left < eligible.length; left += 1) {
+    for (let right = left + 1; right < eligible.length; right += 1) {
+      const a = eligible[left]
+      const b = eligible[right]
+      if (a !== undefined && b !== undefined && sameMergeGroup(a, b)) return true
+    }
+  }
+  return false
+}
+
+/** The official merge change body, built only from the picked sources and rule. */
+export interface MergeChangeDraft {
+  readonly action: 'merge'
+  readonly sourceRuleIds: readonly string[]
+  readonly sourceVersions: readonly string[]
+  readonly rule: {
+    readonly scopeTier: 'everywhere' | 'project' | 'situation'
+    readonly scopeName: string
+    readonly when: string
+    readonly then: string
+  }
+}
+
+export function mergeChangeFor(
+  sources: readonly RuleView[],
+  rule: MergeChangeDraft['rule'],
+): MergeChangeDraft | undefined {
+  if (sources.length < 2) return undefined
+  const sourceVersions: string[] = []
+  for (const source of sources) {
+    if (source.mergeVersion === undefined) return undefined
+    sourceVersions.push(source.mergeVersion)
+  }
+  return {
+    action: 'merge',
+    sourceRuleIds: sources.map(source => source.id),
+    sourceVersions,
+    rule,
   }
 }

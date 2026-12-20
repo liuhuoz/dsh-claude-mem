@@ -20,8 +20,10 @@ import { admissionRejection, type WebRoute } from './bridge.js'
 import { myRulesPath } from './rules.js'
 import {
   applyMerge,
+  MERGE_SOURCE_ID_LIMIT,
   mergeRequestOf,
   readRuleRows,
+  ruleDraftOf,
   RuleTooLongError,
   withLocalMergeVersions,
   type MergeConflict,
@@ -57,22 +59,6 @@ export interface RuleChange {
 
 /** How long one worker read may take before the route answers unavailable. */
 const RULES_TIMEOUT_MS = 10_000
-
-/** Longest requirement the worker accepts; it re-checks the same bound when it saves. */
-const THEN_LIMIT = 600
-
-/** Longest project or situation name the worker accepts. */
-const SCOPE_NAME_LIMIT = 80
-
-/** Fewest and most rules one merge may absorb. */
-const MERGE_SOURCE_MIN = 2
-const MERGE_SOURCE_MAX = 20
-
-/** Longest rule id the worker accepts. */
-const RULE_ID_LIMIT = 80
-
-/** Length of one rule's merge version digest. */
-const MERGE_VERSION_LENGTH = 64
 
 type WireRequest = Parameters<WebRoute['handler']>[0]
 type WireResponse = Parameters<WebRoute['handler']>[1]
@@ -113,60 +99,30 @@ export function ruleChangeOf(raw: unknown): RuleChange | undefined {
   if (item === undefined) return undefined
   const action = text(item.action)
   if (action === undefined || !(RULE_ACTIONS as readonly string[]).includes(action)) return undefined
-  const isMerge = action === 'merge'
   const ruleId = text(item.ruleId)
-  if (ruleId !== undefined && (ruleId.length === 0 || ruleId.length > RULE_ID_LIMIT)) return undefined
-  const rule = record(item.rule)
-  if (isMerge && rule === undefined) return undefined
-  let parsedRule: RuleChange['rule']
-  if (rule !== undefined) {
-    if (isMerge && Object.keys(rule).some(key => !['scopeTier', 'scopeName', 'when', 'then'].includes(key))) return undefined
-    const scopeTier = text(rule.scopeTier)
-    if (scopeTier !== 'everywhere' && scopeTier !== 'project' && scopeTier !== 'situation') return undefined
-    const when = text(rule.when)
-    const then = text(rule.then)
-    if (when === undefined || then === undefined || then.trim().length === 0) return undefined
-    if (when.length > 300 || then.length > THEN_LIMIT) return undefined
-    const scopeName = text(rule.scopeName) ?? ''
-    if (scopeName.length > SCOPE_NAME_LIMIT) return undefined
-    parsedRule = { scopeTier, scopeName, when, then }
-  }
-  if (!isMerge) {
-    if (parsedRule === undefined) {
-      return ruleId === undefined ? { action: action as RuleAction } : { action: action as RuleAction, ruleId }
-    }
+  if (ruleId !== undefined && (ruleId.length === 0 || ruleId.length > MERGE_SOURCE_ID_LIMIT)) return undefined
+  if (action === 'merge') {
+    const parsed = mergeRequestOf(raw)
+    if (!parsed.ok) return undefined
     return {
-      action: action as RuleAction,
+      action: 'merge',
       ...(ruleId === undefined ? {} : { ruleId }),
-      rule: parsedRule,
+      rule: parsed.request.rule,
+      sourceRuleIds: parsed.request.sourceRuleIds,
+      sourceVersions: parsed.request.sourceVersions,
+      ...(parsed.request.intoRuleId === undefined ? {} : { intoRuleId: parsed.request.intoRuleId }),
     }
   }
-  const allowed = new Set(['action', 'ruleId', 'rule', 'sourceRuleIds', 'sourceVersions', 'intoRuleId'])
-  if (Object.keys(item).some(key => !allowed.has(key))) return undefined
-  const ids = item.sourceRuleIds
-  if (!Array.isArray(ids) || ids.length < MERGE_SOURCE_MIN || ids.length > MERGE_SOURCE_MAX) return undefined
-  if (ids.some(id => typeof id !== 'string' || id.length === 0 || id.length > RULE_ID_LIMIT)) return undefined
-  const sourceRuleIds = [...new Set(ids as string[])]
-  if (sourceRuleIds.length !== ids.length) return undefined
-  const versionItems = item.sourceVersions
-  if (!Array.isArray(versionItems) || versionItems.length < MERGE_SOURCE_MIN || versionItems.length > MERGE_SOURCE_MAX) return undefined
-  if (versionItems.some(version => typeof version !== 'string' || version.length !== MERGE_VERSION_LENGTH)) return undefined
-  if (versionItems.length !== sourceRuleIds.length) return undefined
-  const sourceVersions = versionItems as string[]
-  let intoRuleId: string | undefined
-  if (item.intoRuleId !== undefined) {
-    if (typeof item.intoRuleId !== 'string' || item.intoRuleId.length === 0 || item.intoRuleId.length > RULE_ID_LIMIT) return undefined
-    if (!sourceRuleIds.includes(item.intoRuleId)) return undefined
-    intoRuleId = item.intoRuleId
+  const rule = record(item.rule)
+  if (rule === undefined) {
+    return ruleId === undefined ? { action: action as RuleAction } : { action: action as RuleAction, ruleId }
   }
+  const parsedRule = ruleDraftOf(rule, { strict: false })
   if (parsedRule === undefined) return undefined
   return {
-    action: 'merge',
+    action: action as RuleAction,
     ...(ruleId === undefined ? {} : { ruleId }),
     rule: parsedRule,
-    sourceRuleIds,
-    sourceVersions,
-    ...(intoRuleId === undefined ? {} : { intoRuleId }),
   }
 }
 
@@ -293,17 +249,18 @@ export async function mergeOutcomeOf(
   }
   if ('ok' in outcome) {
     const messages: Record<MergeConflict['reason'], string> = {
-      missing: 'That rule is not in your rules.',
+      missing: 'The source rules changed. Close this window and select them again.',
       status: 'Select current rules with the same scope and trigger.',
       scope: 'Select current rules with the same scope and trigger.',
       version: 'The source rules changed. Close this window and select them again.',
       target: 'Target rule must be one of the merged rules.',
     }
+    const status = outcome.reason === 'status' || outcome.reason === 'scope' || outcome.reason === 'target' ? 400 : 409
     return {
-      status: 409,
+      status,
       body: {
         ok: false,
-        code: 'conflict',
+        code: status === 400 ? 'invalid' : 'conflict',
         message: messages[outcome.reason],
         reason: outcome.reason,
         ruleId: outcome.ruleId,

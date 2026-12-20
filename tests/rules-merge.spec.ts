@@ -317,6 +317,10 @@ describe('mergeRequestOf', () => {
     expect(mergeRequestOf({ ...base, rule: { scopeTier: 'everywhere', scopeName: '', when: 'w'.repeat(301), then: 'x' } }).problem).toBe('rule')
     expect(mergeRequestOf({ ...base, rule: { scopeTier: 'everywhere', scopeName: '', when: '', then: 'x'.repeat(601) } }).problem).toBe('rule')
     expect(mergeRequestOf({ ...base, rule: { ...base.rule, extra: 1 } }).problem).toBe('rule')
+    expect(mergeRequestOf({ ...base, rule: { scopeTier: 'project', scopeName: '  ', when: '', then: 'x' } }).problem).toBe('rule')
+    expect(mergeRequestOf({ ...base, rule: { scopeTier: 'everywhere', scopeName: '', when: 'files: src/**', then: 'x' } }).problem).toBe('rule')
+    expect(mergeRequestOf({ ...base, rule: { scopeTier: 'project', scopeName: 'repo', when: 'files: ../bad', then: 'x' } }).problem).toBe('rule')
+    expect(mergeRequestOf({ ...base, rule: { scopeTier: 'project', scopeName: 'repo', when: 'files: src/**', then: 'x' } }).ok).toBe(true)
   })
 })
 

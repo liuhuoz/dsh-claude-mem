@@ -21,7 +21,9 @@ import { mkdir, readFile, rename, unlink, writeFile } from 'node:fs/promises'
 import { homedir } from 'node:os'
 import { basename, dirname, join, relative, sep } from 'node:path'
 import { myRulesDirectory } from './rules.js'
-import type { RulesSnapshot } from './rules-view.js'
+import { fileRulePaths, mergeGroupKey, sameMergeGroup, type RulesSnapshot } from './rules-view.js'
+
+export { sameMergeGroup } from './rules-view.js'
 
 /** The work-state list claude-mem files rules under. */
 export const RULES_LIST_NAME = 'my-rules'
@@ -272,34 +274,6 @@ function normalizeQuoteKey(quote: string): string {
   return quote.trim().replace(/\s+/g, ' ').toLowerCase()
 }
 
-/** Parse the `files:` paths of a file rule, or null for any other condition. */
-function fileRulePaths(when: string): string[] | null {
-  const match = /^files\s*[:：](.*)$/is.exec(when.trim())
-  if (match === null) return null
-  const paths = (match[1] ?? '').split(/[,，]/).map(part => part.trim().replaceAll('\\', '/').replace(/^\.\//, ''))
-  const invalid = paths.length > 12 || paths.some(part => part.length === 0 || part.length > 300 || /[:\r\n\0\[\]{}]/.test(part) || part.split('/').some(segment => segment.length === 0 || segment === '.' || segment === '..' || (segment.includes('**') && segment !== '**')))
-  if (invalid) return []
-  return [...new Set(paths)].sort()
-}
-
-/** The scope and trigger a merge requires its sources to share. */
-function groupKeyOf(rule: { readonly scopeTier: MergeTier; readonly scopeName: string; readonly when: string }): string {
-  const when = rule.when.trim()
-  return JSON.stringify([
-    rule.scopeTier,
-    rule.scopeTier === 'everywhere' ? '' : rule.scopeName.trim(),
-    fileRulePaths(when) ?? when,
-  ])
-}
-
-/** Whether two rules may be merged together: same scope and same normalized trigger. */
-export function sameMergeGroup(
-  left: { readonly scopeTier: MergeTier; readonly scopeName: string; readonly when: string },
-  right: { readonly scopeTier: MergeTier; readonly scopeName: string; readonly when: string },
-): boolean {
-  return groupKeyOf(left) === groupKeyOf(right)
-}
-
 /** The requirement as the rules file dedupe key sees it. */
 function normalizedThen(then: string): string {
   return then.trim().replace(/\s+/g, ' ').replace(/[。.]$/, '')
@@ -458,6 +432,42 @@ export function ruleOfFields(fields: Record<string, unknown>): MergeRuleInput | 
 }
 
 /**
+ * Validate and normalize one rule body the way the worker's save path does.
+ *
+ * Checks the same bounds and file-rule rule as claude-mem: a `files:` condition
+ * needs a project scope and at least one valid relative path. `strict` also
+ * refuses keys outside the official rule shape.
+ * @param value - the raw rule object from the request.
+ * @param options - strict refuses extra keys, for the official merge schema.
+ * @returns the normalized rule, or undefined when the worker would refuse it.
+ */
+export function ruleDraftOf(value: unknown, options: { readonly strict?: boolean } = {}): MergeRuleDraft | undefined {
+  const rule = record(value)
+  if (rule === undefined) return undefined
+  if (options.strict === true && Object.keys(rule).some(key => !['scopeTier', 'scopeName', 'when', 'then'].includes(key))) return undefined
+  const scopeTier = text(rule.scopeTier)
+  if (scopeTier !== 'everywhere' && scopeTier !== 'project' && scopeTier !== 'situation') return undefined
+  const rawScopeName = text(rule.scopeName) ?? ''
+  if (rawScopeName.length > MERGE_SCOPE_LIMIT) return undefined
+  const scopeName = rawScopeName.trim()
+  if (scopeTier !== 'everywhere' && scopeName.length === 0) return undefined
+  const when = text(rule.when)
+  const then = text(rule.then)
+  if (when === undefined || then === undefined) return undefined
+  const trimmedWhen = when.trim()
+  const trimmedThen = then.trim()
+  if (trimmedWhen.length > MERGE_WHEN_LIMIT || trimmedThen.length === 0 || trimmedThen.length > MERGE_THEN_LIMIT) return undefined
+  const files = fileRulePaths(trimmedWhen)
+  if (files !== null && (scopeTier !== 'project' || files.length === 0)) return undefined
+  return {
+    scopeTier,
+    scopeName: scopeTier === 'everywhere' ? '' : scopeName,
+    when: trimmedWhen,
+    then: trimmedThen,
+  }
+}
+
+/**
  * Validate one merge request before the database is touched.
  *
  * Mirrors the official request fields: sources, their versions, an optional
@@ -489,24 +499,15 @@ export function mergeRequestOf(raw: unknown): MergeRequestResult {
     intoRuleId = item.intoRuleId
   }
   const rule = record(item.rule)
-  if (rule === undefined) return { ok: false, problem: 'rule' }
-  if (Object.keys(rule).some(key => !['scopeTier', 'scopeName', 'when', 'then'].includes(key))) return { ok: false, problem: 'rule' }
-  const scopeTier = text(rule.scopeTier)
-  if (scopeTier !== 'everywhere' && scopeTier !== 'project' && scopeTier !== 'situation') return { ok: false, problem: 'rule' }
-  const when = text(rule.when)
-  const then = text(rule.then)
-  if (when === undefined || then === undefined) return { ok: false, problem: 'rule' }
-  const scopeName = (text(rule.scopeName) ?? '').trim()
-  if (scopeTier !== 'everywhere' && scopeName.length === 0) return { ok: false, problem: 'rule' }
-  if (scopeName.length > MERGE_SCOPE_LIMIT || when.length > MERGE_WHEN_LIMIT) return { ok: false, problem: 'rule' }
-  if (then.trim().length === 0 || then.length > MERGE_THEN_LIMIT) return { ok: false, problem: 'rule' }
+  const parsedRule = ruleDraftOf(rule, { strict: true })
+  if (parsedRule === undefined) return { ok: false, problem: 'rule' }
   return {
     ok: true,
     request: {
       sourceRuleIds,
       sourceVersions,
       ...(intoRuleId === undefined ? {} : { intoRuleId }),
-      rule: { scopeTier, scopeName, when: when.trim(), then: then.trim() },
+      rule: parsedRule,
     },
   }
 }
@@ -606,7 +607,7 @@ export function renderRulesFile(rules: Iterable<Record<string, unknown>>, import
     if (rule === undefined) continue
     if (rule.status !== 'on') continue
     if (rule.setBy !== 'owner' && rule.setBy !== 'approved') continue
-    const key = JSON.stringify([groupKeyOf(rule), normalizedThen(rule.then)])
+    const key = JSON.stringify([mergeGroupKey(rule), normalizedThen(rule.then)])
     const existing = deduped.get(key)
     if (existing === undefined || (rule.setBy === 'owner' && existing.setBy !== 'owner')) deduped.set(key, rule)
   }
