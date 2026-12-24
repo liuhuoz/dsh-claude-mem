@@ -224,7 +224,13 @@ const styles = {
   mergeChipActive: { borderColor: 'var(--dsw-alias-brand-primary)', background: 'color-mix(in srgb, var(--dsw-alias-brand-primary) 12%, transparent)', color: 'var(--dsw-alias-label-primary)' } as const,
   mergeChipDisabled: { opacity: 0.55, cursor: 'not-allowed' } as const,
   mergeKeepTag: { background: 'color-mix(in srgb, var(--dsw-alias-brand-primary) 14%, transparent)', color: 'var(--dsw-alias-label-primary)' } as const,
-  mergeSource: { padding: '8px 10px', background: 'var(--dsw-alias-bg-layer-3)', border: '1px solid var(--dsw-alias-border-l2)', borderRadius: 10 } as const,
+  mergeSource: { padding: '8px 10px', background: 'var(--dsw-alias-bg-layer-3)', border: '1px solid var(--dsw-alias-border-l2)', borderRadius: 10, cursor: 'pointer' } as const,
+  /** The rule kept as the merge result, marked the same way a picked card is. */
+  mergeSourceKept: {
+    borderColor: 'var(--dsw-alias-brand-primary)',
+    boxShadow: '0 0 0 1px var(--dsw-alias-brand-primary)',
+    background: 'color-mix(in srgb, var(--dsw-alias-brand-primary) 6%, var(--dsw-alias-bg-layer-3))',
+  } as const,
   mergeHead: { margin: '14px 0 6px', fontSize: 11, fontWeight: 600, letterSpacing: '.04em', textTransform: 'uppercase', color: 'var(--dsw-alias-label-secondary)' } as const,
 } as const
 
@@ -681,23 +687,27 @@ function candidateTooltip(group: SimilarMergeGroup, rules: readonly RuleView[], 
 function MergeDialog({ all, sourceIds, keepId, projects, t, busy, onCancel, onConfirm }: {
   all: readonly RuleView[]
   sourceIds: readonly string[]
-  /** Candidate anchor kept as the merged rule; omitted for a plain manual merge. */
+  /** Candidate anchor initially kept as the merged rule; omitted for a plain manual merge. */
   keepId?: string | undefined
   projects: readonly string[]
   t: Translate
   busy: boolean
   onCancel: () => void
-  onConfirm: (rule: { scopeTier: RuleView['scopeTier']; scopeName: string; when: string; then: string }) => void
+  onConfirm: (rule: { scopeTier: RuleView['scopeTier']; scopeName: string; when: string; then: string }, keepId: string | undefined) => void
 }): JSX.Element {
   const sources = sourceIds.map(id => all.find(rule => rule.id === id)).filter((rule): rule is RuleView => rule !== undefined)
   const quoteCount = sources.reduce((count, rule) => count + rule.quotes.length, 0)
-  const kept = keepId !== undefined && sources.some(rule => rule.id === keepId)
+  const initialKeepId = keepId !== undefined && sources.some(rule => rule.id === keepId) ? keepId : undefined
+  const [selectedKeepId, setSelectedKeepId] = useState<string | undefined>(initialKeepId)
+  const kept = selectedKeepId !== undefined && sources.some(rule => rule.id === selectedKeepId)
   // Merge sources share one scope and trigger, so those fields are locked to the
   // first source; only the merged requirement is edited.
   const anchor = sources[0]
-  // The longest requirement is the one that carries the most detail, so it is the
-  // text the editor starts from.
-  const seed = sources.reduce<RuleView | undefined>((best, rule) => (best === undefined || rule.then.length > best.then.length ? rule : best), undefined)
+  // A kept rule brings its own requirement into the editor. Without one, the
+  // longest requirement carries the most detail, so it is where editing starts.
+  const seed = initialKeepId !== undefined
+    ? sources.find(rule => rule.id === initialKeepId)
+    : sources.reduce<RuleView | undefined>((best, rule) => (best === undefined || rule.then.length > best.then.length ? rule : best), undefined)
   const tier = anchor?.scopeTier ?? 'everywhere'
   const project = anchor !== undefined && anchor.scopeTier === 'project' && anchor.scopeName.length > 0 ? anchor.scopeName : (projects[0] ?? '')
   const situation = anchor !== undefined && anchor.scopeTier === 'situation' ? anchor.scopeName : ''
@@ -729,7 +739,12 @@ function MergeDialog({ all, sourceIds, keepId, projects, t, busy, onCancel, onCo
             : ''
   const submit = (): void => {
     if (invalid.length > 0) return
-    onConfirm({ scopeTier: tier, scopeName, when: when.trim(), then: then.trim() })
+    onConfirm({ scopeTier: tier, scopeName, when: when.trim(), then: then.trim() }, kept ? selectedKeepId : undefined)
+  }
+  /** Make a rule the kept result and bring its requirement into the editor. */
+  const adopt = (rule: RuleView): void => {
+    setSelectedKeepId(rule.id)
+    setThen(rule.then)
   }
 
   return (
@@ -750,17 +765,26 @@ function MergeDialog({ all, sourceIds, keepId, projects, t, busy, onCancel, onCo
             {sources.map(rule => {
               const status = mergeStatusOf(rule, t)
               return (
-                <div key={rule.id} style={styles.mergeSource}>
+                <div
+                  key={rule.id}
+                  style={{ ...styles.mergeSource, ...(kept && rule.id === selectedKeepId ? styles.mergeSourceKept : null) }}
+                  onClick={() => {
+                    if (!busy) adopt(rule)
+                  }}
+                >
                   <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
                     <span style={{ ...styles.tag, ...status.tone }}>{status.label}</span>
-                    {kept && rule.id === keepId ? <span style={{ ...styles.tag, ...styles.mergeKeepTag }}>{t('rulesMergeKeepTarget')}</span> : null}
+                    {kept && rule.id === selectedKeepId ? <span style={{ ...styles.tag, ...styles.mergeKeepTag }}>{t('rulesMergeKeepTarget')}</span> : null}
                     <span style={{ fontSize: 11, color: 'var(--dsw-alias-label-tertiary)' }}>{t('rulesRequests', { count: rule.timesSeen })}</span>
                     <span style={{ marginLeft: 'auto' }}>
                       <Button
                         size="sm"
                         variant="ghost"
                         disabled={busy}
-                        onClick={() => setThen(rule.then)}
+                        onClick={event => {
+                          event.stopPropagation()
+                          adopt(rule)
+                        }}
                       >
                         {t('rulesMergeTake')}
                       </Button>
@@ -1016,14 +1040,13 @@ export function RulesTab({ t, form }: { t: Translate; form?: ConfigPageForm | un
   }, [load])
 
   /** Write one merge, then leave merge mode and hold the new rule at the top. */
-  const mergeRules = useCallback(async (rule: { scopeTier: RuleView['scopeTier']; scopeName: string; when: string; then: string }): Promise<void> => {
+  const mergeRules = useCallback(async (rule: { scopeTier: RuleView['scopeTier']; scopeName: string; when: string; then: string }, keepId?: string): Promise<void> => {
     if (load.kind !== 'ready') {
       showToast(t('rulesMergeFailed'))
       return
     }
     const sources = picked.map(id => load.snapshot.rules.find(item => item.id === id)).filter((source): source is RuleView => source !== undefined)
-    const active = similarMergeGroups(load.snapshot.rules).find(group => sameRuleSet(group.ruleIds, picked))
-    const change = sources.length === picked.length ? mergeChangeFor(sources, rule, active === undefined ? undefined : { intoRuleId: active.anchorId }) : undefined
+    const change = sources.length === picked.length ? mergeChangeFor(sources, rule, keepId === undefined ? undefined : { intoRuleId: keepId }) : undefined
     if (change === undefined) {
       showToast(t('rulesMergeFailed'))
       return
@@ -1380,7 +1403,7 @@ export function RulesTab({ t, form }: { t: Translate; form?: ConfigPageForm | un
           t={t}
           busy={busy}
           onCancel={() => setMerging(false)}
-          onConfirm={rule => { void mergeRules(rule) }}
+          onConfirm={(rule, keepId) => { void mergeRules(rule, keepId) }}
         />
       ) : null}
 
