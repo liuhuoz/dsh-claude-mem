@@ -9,11 +9,11 @@
  * @module dsh-claude-mem/client/rules
  */
 
-import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useId, useLayoutEffect, useRef, useState } from 'react'
 import type { ReactNode } from 'react'
 import { Button, Input, Switch, Tooltip } from '@deepseek-ai/dsh-client-ui-primitives'
 import type { ConfigPageForm } from '@deepseek-ai/dsh-client-ui-plugin-manager/client'
-import { hasMergePair, mergeChangeFor, ruleSelectableForMerge, ruleStrength, similarMergeGroups, type RuleView, type RulesSnapshot, type SimilarMergeGroup } from '../rules-view.js'
+import { activeSimilarGroup, adoptMergeSource, editMergeDraft, hasMergePair, initialMergeDraft, mergeChangeFor, resetMergeKeep, ruleSelectableForMerge, ruleStrength, similarMergeGroups, undoMergeDraft, type MergeDraft, type RuleView, type RulesSnapshot, type SimilarMergeGroup } from '../rules-view.js'
 import { ChevronDownIcon, ChevronUpIcon } from './icon.js'
 import type { Translate } from './messages.js'
 
@@ -224,6 +224,8 @@ const styles = {
   mergeChipActive: { borderColor: 'var(--dsw-alias-brand-primary)', background: 'color-mix(in srgb, var(--dsw-alias-brand-primary) 12%, transparent)', color: 'var(--dsw-alias-label-primary)' } as const,
   mergeChipDisabled: { opacity: 0.55, cursor: 'not-allowed' } as const,
   mergeKeepTag: { background: 'color-mix(in srgb, var(--dsw-alias-brand-primary) 14%, transparent)', color: 'var(--dsw-alias-label-primary)' } as const,
+  mergeHintTag: { background: 'var(--dsw-alias-interactive-bg-hover)', color: 'var(--dsw-alias-label-secondary)' } as const,
+  mergeLinkButton: { border: 'none', background: 'transparent', padding: 0, font: 'inherit', fontSize: 11.5, color: 'var(--dsw-alias-brand-primary)', cursor: 'pointer', textDecoration: 'underline', textUnderlineOffset: 2 } as const,
   mergeSource: { padding: '8px 10px', background: 'var(--dsw-alias-bg-layer-3)', border: '1px solid var(--dsw-alias-border-l2)', borderRadius: 10, cursor: 'pointer' } as const,
   /** The rule kept as the merge result, marked the same way a picked card is. */
   mergeSourceKept: {
@@ -388,12 +390,57 @@ function IgnoreIcon(): JSX.Element {
  * while the card is centred inside the tab, so the dimming stays global and the
  * dialog lands where the page is. Clicking outside the card closes it.
  */
-function DialogFrame({ wide, onClose, children }: { wide?: boolean; onClose: () => void; children: ReactNode }): JSX.Element {
+function DialogFrame({ wide, label, onClose, children }: { wide?: boolean; label?: string; onClose: () => void; children: ReactNode }): JSX.Element {
+  const frame = useRef<HTMLElement | null>(null)
+  const close = useRef(onClose)
+  close.current = onClose
+  useEffect(() => {
+    const previous = document.activeElement instanceof HTMLElement ? document.activeElement : null
+    const section = frame.current
+    section?.focus({ preventScroll: true })
+    const onKeyDown = (event: KeyboardEvent): void => {
+      const current = frame.current
+      if (current === null || event.isComposing) return
+      if (event.key === 'Escape') {
+        event.preventDefault()
+        event.stopPropagation()
+        close.current()
+        return
+      }
+      if (event.key !== 'Tab' || event.altKey || event.ctrlKey || event.metaKey) return
+      const focusable = Array.from(current.querySelectorAll<HTMLElement>('button:not([disabled]), [href], input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])'))
+        .filter(node => node.getClientRects().length > 0)
+      if (focusable.length === 0) {
+        event.preventDefault()
+        current.focus()
+        return
+      }
+      const first = focusable[0]
+      const last = focusable[focusable.length - 1]
+      const active = document.activeElement
+      if (first === undefined || last === undefined) return
+      const outside = active === null || active === current || !current.contains(active)
+      if (event.shiftKey) {
+        if (outside || active === first) {
+          event.preventDefault()
+          last.focus()
+        }
+      } else if (outside || active === last) {
+        event.preventDefault()
+        first.focus()
+      }
+    }
+    document.addEventListener('keydown', onKeyDown, true)
+    return () => {
+      document.removeEventListener('keydown', onKeyDown, true)
+      if (previous !== null && previous.isConnected) previous.focus({ preventScroll: true })
+    }
+  }, [])
   return (
     <>
       <div style={styles.backdrop} onClick={onClose} />
       <div style={styles.positioner} onClick={event => { if (event.target === event.currentTarget) onClose() }}>
-        <section style={wide === true ? styles.wide : styles.dialog} role="dialog" aria-modal="true">{children}</section>
+        <section ref={frame} tabIndex={-1} aria-label={label} style={{ ...(wide === true ? styles.wide : styles.dialog), outline: 'none' }} role="dialog" aria-modal="true">{children}</section>
       </div>
     </>
   )
@@ -663,9 +710,14 @@ function mergeStatusOf(rule: RuleView, t: Translate): { readonly label: string; 
   return { label: t('rulesMergeSourceOn'), tone: { background: 'color-mix(in srgb, #16a34a 14%, transparent)', color: '#15803d' } }
 }
 
-/** Whether the picked ids are exactly this candidate group, regardless of click order. */
-function sameRuleSet(ruleIds: readonly string[], picked: readonly string[]): boolean {
-  return ruleIds.length === picked.length && ruleIds.every(id => picked.includes(id))
+/** How strongly a candidate group is matched: semantic wording or a percentage. */
+function candidateDetail(group: SimilarMergeGroup, t: Translate): string {
+  return group.semantic ? t('rulesMergeCandidateSemantic') : t('rulesMergeCandidateScore', { pct: Math.round(group.score * 100) })
+}
+
+/** Dragging over card text selects it; that release should not count as adopting the card. */
+function hasTextSelection(): boolean {
+  return typeof window !== 'undefined' && (window.getSelection?.()?.toString().trim().length ?? 0) > 0
 }
 
 /** The hover/focus summary of one similar-rule candidate group. */
@@ -675,7 +727,7 @@ function candidateTooltip(group: SimilarMergeGroup, rules: readonly RuleView[], 
     return (index + 1) + '. ' + (then.length > 72 ? then.slice(0, 72) + '…' : then)
   })
   lines.push(t('rulesMergeCandidateKeep'))
-  lines.push(group.semantic ? t('rulesMergeCandidateSemantic') : t('rulesMergeCandidateScore', { pct: Math.round(group.score * 100) }))
+  lines.push(candidateDetail(group, t))
   return lines.join('\n')
 }
 
@@ -684,35 +736,34 @@ function candidateTooltip(group: SimilarMergeGroup, rules: readonly RuleView[], 
  * evidence is read-only: each selected rule's own quotes are shown as they
  * arrived from the worker, with no selection or aggregation here.
  */
-function MergeDialog({ all, sourceIds, keepId, projects, t, busy, onCancel, onConfirm }: {
+function MergeDialog({ all, sourceIds, keepId, candidate, projects, t, busy, onCancel, onConfirm }: {
   all: readonly RuleView[]
   sourceIds: readonly string[]
   /** Candidate anchor initially kept as the merged rule; omitted for a plain manual merge. */
   keepId?: string | undefined
+  /** The candidate group this dialog came from, when it was opened from one. */
+  candidate?: SimilarMergeGroup | undefined
   projects: readonly string[]
   t: Translate
   busy: boolean
   onCancel: () => void
   onConfirm: (rule: { scopeTier: RuleView['scopeTier']; scopeName: string; when: string; then: string }, keepId: string | undefined) => void
 }): JSX.Element {
+  const radioName = useId()
   const sources = sourceIds.map(id => all.find(rule => rule.id === id)).filter((rule): rule is RuleView => rule !== undefined)
   const quoteCount = sources.reduce((count, rule) => count + rule.quotes.length, 0)
-  const initialKeepId = keepId !== undefined && sources.some(rule => rule.id === keepId) ? keepId : undefined
-  const [selectedKeepId, setSelectedKeepId] = useState<string | undefined>(initialKeepId)
+  const initialDraft = initialMergeDraft(sources, keepId)
+  const [draft, setDraft] = useState<MergeDraft>(() => initialDraft)
+  const selectedKeepId = draft.keepId
   const kept = selectedKeepId !== undefined && sources.some(rule => rule.id === selectedKeepId)
   // Merge sources share one scope and trigger, so those fields are locked to the
   // first source; only the merged requirement is edited.
   const anchor = sources[0]
-  // A kept rule brings its own requirement into the editor. Without one, the
-  // longest requirement carries the most detail, so it is where editing starts.
-  const seed = initialKeepId !== undefined
-    ? sources.find(rule => rule.id === initialKeepId)
-    : sources.reduce<RuleView | undefined>((best, rule) => (best === undefined || rule.then.length > best.then.length ? rule : best), undefined)
   const tier = anchor?.scopeTier ?? 'everywhere'
   const project = anchor !== undefined && anchor.scopeTier === 'project' && anchor.scopeName.length > 0 ? anchor.scopeName : (projects[0] ?? '')
   const situation = anchor !== undefined && anchor.scopeTier === 'situation' ? anchor.scopeName : ''
   const when = anchor?.when ?? ''
-  const [then, setThen] = useState(seed?.then ?? '')
+  const then = draft.then
   const area = useRef<HTMLTextAreaElement | null>(null)
 
   useLayoutEffect(() => {
@@ -742,13 +793,13 @@ function MergeDialog({ all, sourceIds, keepId, projects, t, busy, onCancel, onCo
     onConfirm({ scopeTier: tier, scopeName, when: when.trim(), then: then.trim() }, kept ? selectedKeepId : undefined)
   }
   /** Make a rule the kept result and bring its requirement into the editor. */
-  const adopt = (rule: RuleView): void => {
-    setSelectedKeepId(rule.id)
-    setThen(rule.then)
+  const adopt = (rule: RuleView, force = false): void => {
+    if (busy) return
+    setDraft(previous => adoptMergeSource(previous, rule, initialDraft.then, force))
   }
 
   return (
-    <DialogFrame wide onClose={onCancel}>
+    <DialogFrame wide label={t('rulesMergeTitle')} onClose={onCancel}>
       <div style={styles.dialogHead}>
         <div style={{ minWidth: 0 }}>
           <h3 style={{ margin: 0, fontSize: 14, fontWeight: 600 }}>{t('rulesMergeTitle')}</h3>
@@ -760,21 +811,41 @@ function MergeDialog({ all, sourceIds, keepId, projects, t, busy, onCancel, onCo
       </div>
       <div style={styles.cols}>
         <div style={styles.pane}>
-          <h4 style={{ ...styles.mergeHead, marginTop: 0 }}>{t('rulesMergeSources')}</h4>
-          <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
+          <div style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: 8, margin: '14px 0 8px' }}>
+            <h4 style={{ ...styles.mergeHead, margin: 0 }}>{t('rulesMergeSources')}</h4>
+            {candidate !== undefined ? <span style={{ ...styles.tag, ...styles.mergeHintTag }}>{candidateDetail(candidate, t)}</span> : null}
+            {kept ? (
+              <button type="button" style={{ ...styles.mergeLinkButton, marginLeft: 'auto' }} onClick={() => setDraft(previous => resetMergeKeep(previous))}>
+                {t('rulesMergeNewRule')}
+              </button>
+            ) : null}
+          </div>
+          <div role="radiogroup" aria-label={t('rulesMergeSources')} style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
             {sources.map(rule => {
               const status = mergeStatusOf(rule, t)
+              const isKept = kept && rule.id === selectedKeepId
               return (
                 <div
                   key={rule.id}
-                  style={{ ...styles.mergeSource, ...(kept && rule.id === selectedKeepId ? styles.mergeSourceKept : null) }}
+                  style={{ ...styles.mergeSource, ...(isKept ? styles.mergeSourceKept : null) }}
                   onClick={() => {
-                    if (!busy) adopt(rule)
+                    if (busy || hasTextSelection()) return
+                    adopt(rule)
                   }}
                 >
                   <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+                    <input
+                      type="radio"
+                      name={radioName}
+                      checked={isKept}
+                      disabled={busy}
+                      aria-label={rule.then}
+                      style={{ margin: 0, flex: 'none', accentColor: 'var(--dsw-alias-brand-primary)', cursor: busy ? 'not-allowed' : 'pointer' }}
+                      onClick={event => event.stopPropagation()}
+                      onChange={() => adopt(rule)}
+                    />
                     <span style={{ ...styles.tag, ...status.tone }}>{status.label}</span>
-                    {kept && rule.id === selectedKeepId ? <span style={{ ...styles.tag, ...styles.mergeKeepTag }}>{t('rulesMergeKeepTarget')}</span> : null}
+                    {isKept ? <span style={{ ...styles.tag, ...styles.mergeKeepTag }}>{t('rulesMergeKeepTarget')}</span> : null}
                     <span style={{ fontSize: 11, color: 'var(--dsw-alias-label-tertiary)' }}>{t('rulesRequests', { count: rule.timesSeen })}</span>
                     <span style={{ marginLeft: 'auto' }}>
                       <Button
@@ -783,7 +854,7 @@ function MergeDialog({ all, sourceIds, keepId, projects, t, busy, onCancel, onCo
                         disabled={busy}
                         onClick={event => {
                           event.stopPropagation()
-                          adopt(rule)
+                          adopt(rule, true)
                         }}
                       >
                         {t('rulesMergeTake')}
@@ -846,8 +917,14 @@ function MergeDialog({ all, sourceIds, keepId, projects, t, busy, onCancel, onCo
                 <RequiredMark />
                 <span style={{ marginLeft: 8, fontWeight: 400, color: tooLong ? '#b45309' : 'var(--dsw-alias-label-tertiary)' }}>{then.trim().length}/{THEN_LIMIT}</span>
               </span>
-              <textarea required ref={area} style={{ ...styles.fieldBox, padding: '6px 8px', resize: 'none', minHeight: 120 }} value={then} placeholder={t('rulesThenPlaceholder')} onChange={event => setThen(event.target.value)} />
+              <textarea required ref={area} style={{ ...styles.fieldBox, padding: '6px 8px', resize: 'none', minHeight: 120 }} value={then} placeholder={t('rulesThenPlaceholder')} onChange={event => setDraft(previous => editMergeDraft(previous, event.target.value))} />
             </label>
+            {draft.undo !== undefined ? (
+              <div role="status" style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: 6, fontSize: 11.5, color: 'var(--dsw-alias-label-secondary)' }}>
+                <span>{t('rulesMergeDraftReplaced')}</span>
+                <button type="button" style={styles.mergeLinkButton} onClick={() => setDraft(previous => undoMergeDraft(previous))}>{t('rulesUndo')}</button>
+              </div>
+            ) : null}
             <div style={styles.field}>
               <span style={styles.fieldLabel}>{t('rulesReads')}</span>
               <span style={styles.reads}>{[tier === 'project' ? project : tier === 'situation' ? (situation.trim() || '…') : '', when.trim() ? when.trim() + '：' : '', then.trim() || '…'].filter(Boolean).join(' ')}</span>
@@ -900,7 +977,7 @@ export function RulesTab({ t, form }: { t: Translate; form?: ConfigPageForm | un
   const [workspaces, setWorkspaces] = useState<readonly string[]>([])
   const injectOn = form?.state?.value?.injectRules === true
   const candidateGroups = load.kind === 'ready' ? similarMergeGroups(load.snapshot.rules) : []
-  const activeGroup = candidateGroups.find(group => sameRuleSet(group.ruleIds, picked))
+  const activeGroup = activeSimilarGroup(candidateGroups, picked)
 
   /** Read one list's scroll position: which edge hides a gradient, and whether it scrolls. */
   const measure = useCallback((element: HTMLDivElement | null, apply: (next: ListEdges) => void): void => {
@@ -1330,12 +1407,12 @@ export function RulesTab({ t, form }: { t: Translate; form?: ConfigPageForm | un
                 <div style={styles.mergeChipRow}>
                   {candidateGroups.map((group, index) => {
                     const active = activeGroup === group
-                    const disabled = busy || merging
+                    const disabled = busy
                     return (
                       <Tooltip key={group.anchorId} label={candidateTooltip(group, rules, t)} side="bottom" portal delayMs={90} maxWidth={280}>
                         <button
                           type="button"
-                          aria-label={t('rulesMergeCandidateAria', { index: index + 1, count: group.ruleIds.length })}
+                          aria-label={[t('rulesMergeCandidateAria', { index: index + 1, count: group.ruleIds.length }), candidateDetail(group, t), t('rulesMergeCandidateKeep')].join(' · ')}
                           aria-pressed={active}
                           disabled={disabled}
                           style={{ ...styles.mergeChip, ...(active ? styles.mergeChipActive : null), ...(disabled ? styles.mergeChipDisabled : null) }}
@@ -1399,6 +1476,7 @@ export function RulesTab({ t, form }: { t: Translate; form?: ConfigPageForm | un
           all={rules}
           sourceIds={picked}
           keepId={activeGroup?.anchorId}
+          candidate={activeGroup}
           projects={projectNames}
           t={t}
           busy={busy}

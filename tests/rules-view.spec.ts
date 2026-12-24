@@ -1,15 +1,21 @@
 import { describe, expect, it } from 'vitest'
 import {
+  activeSimilarGroup,
+  adoptMergeSource,
+  editMergeDraft,
   fileRulePaths,
   hasMergePair,
+  initialMergeDraft,
   mergeChangeFor,
   parseRulesSnapshot,
+  resetMergeKeep,
   ruleMergeable,
   ruleScore,
   ruleSelectableForMerge,
   ruleStrength,
   sameMergeGroup,
   similarMergeGroups,
+  undoMergeDraft,
   type RuleView,
 } from '../src/rules-view.ts'
 
@@ -342,5 +348,112 @@ describe('similarMergeGroups', () => {
     expect(groups).toHaveLength(1)
     expect(groups[0]?.anchorId).toBe('pref_a')
     expect(groups[0]?.ruleIds).toEqual(['pref_a', ...others.slice(0, 19).map(other => other.id)])
+  })
+
+  it('keeps snapshot order when match count and occurrences tie', () => {
+    const a = viewRule({ id: 'pref_a', timesSeen: 5, similarTo: [similar('pref_b', 0.5)] })
+    const b = viewRule({ id: 'pref_b', timesSeen: 1 })
+    const c = viewRule({ id: 'pref_c', timesSeen: 5, similarTo: [similar('pref_d', 0.5)] })
+    const d = viewRule({ id: 'pref_d', timesSeen: 1 })
+    expect(similarMergeGroups([a, b, c, d]).map(group => group.anchorId)).toEqual(['pref_a', 'pref_c'])
+  })
+
+  it('orders non-semantic matches by descending score', () => {
+    const b = viewRule({ id: 'pref_b' })
+    const c = viewRule({ id: 'pref_c' })
+    const d = viewRule({ id: 'pref_d' })
+    const a = viewRule({ id: 'pref_a', similarTo: [similar('pref_b', 0.4), similar('pref_c', 0.9), similar('pref_d', 0.6)] })
+    expect(similarMergeGroups([a, b, c, d])).toEqual([
+      { anchorId: 'pref_a', ruleIds: ['pref_a', 'pref_c', 'pref_d', 'pref_b'], semantic: false, score: 0.9 },
+    ])
+  })
+
+  it('skips already grouped matches and still fills the rest of a group up to twenty', () => {
+    const cRules = Array.from({ length: 19 }, (_, index) => viewRule({ id: 'pref_c' + index }))
+    const dRules = Array.from({ length: 21 }, (_, index) => viewRule({ id: 'pref_d' + index }))
+    const eRules = Array.from({ length: 19 }, (_, index) => viewRule({ id: 'pref_e' + index }))
+    const first = viewRule({
+      id: 'pref_first',
+      similarTo: [...cRules.map(rule => similar(rule.id, 0.9)), ...dRules.map(rule => similar(rule.id, 0.5))],
+    })
+    const second = viewRule({
+      id: 'pref_second',
+      similarTo: [...cRules.map(rule => similar(rule.id, 0.9)), ...eRules.map(rule => similar(rule.id, 0.5))],
+    })
+    const groups = similarMergeGroups([first, second, ...cRules, ...dRules, ...eRules])
+    expect(groups).toHaveLength(2)
+    expect(groups[0]?.ruleIds).toEqual(['pref_first', ...cRules.map(rule => rule.id)])
+    expect(groups[1]?.ruleIds).toEqual(['pref_second', ...eRules.map(rule => rule.id)])
+  })
+
+  it('ignores an active rule pointing at a target that is not active and mergeable', () => {
+    const active = viewRule({ id: 'pref_a', similarTo: [similar('pref_b', 0.9)] })
+    expect(similarMergeGroups([active, viewRule({ id: 'pref_b', status: 'suggested' })])).toEqual([])
+    expect(similarMergeGroups([active, viewRule({ id: 'pref_b', status: 'off' })])).toEqual([])
+    expect(similarMergeGroups([active, viewRule({ id: 'pref_b', mergeVersion: undefined })])).toEqual([])
+  })
+})
+
+describe('activeSimilarGroup', () => {
+  it('matches a group only when the picked ids equal it, regardless of order', () => {
+    const a = viewRule({ id: 'pref_a', timesSeen: 2, similarTo: [similar('pref_b', 0.9, true)] })
+    const b = viewRule({ id: 'pref_b', similarTo: [similar('pref_a', 0.9, true)] })
+    const groups = similarMergeGroups([a, b])
+    expect(activeSimilarGroup(groups, ['pref_b', 'pref_a'])).toBe(groups[0])
+    expect(activeSimilarGroup(groups, ['pref_a'])).toBeUndefined()
+    expect(activeSimilarGroup(groups, ['pref_a', 'pref_b', 'pref_c'])).toBeUndefined()
+    expect(activeSimilarGroup([], ['pref_a', 'pref_b'])).toBeUndefined()
+    const active = activeSimilarGroup(groups, ['pref_a', 'pref_b'])
+    const change = mergeChangeFor([a, b], { scopeTier: 'everywhere', scopeName: '', when: '', then: 'merged' }, { intoRuleId: active?.anchorId })
+    expect(change?.intoRuleId).toBe('pref_a')
+  })
+})
+
+describe('merge draft helpers', () => {
+  const sources = [
+    { id: 'pref_a', then: '短要求' },
+    { id: 'pref_b', then: '最长的初始要求' },
+    { id: 'pref_c', then: '中等要求' },
+  ]
+
+  it('starts from the kept rule when there is one, otherwise from the longest requirement', () => {
+    expect(initialMergeDraft(sources, 'pref_c')).toEqual({ keepId: 'pref_c', then: '中等要求' })
+    expect(initialMergeDraft(sources)).toEqual({ then: '最长的初始要求' })
+    expect(initialMergeDraft(sources, 'pref_missing')).toEqual({ then: '最长的初始要求' })
+  })
+
+  it('adopts a source with its own requirement and records only an edited draft for undo', () => {
+    const initialThen = initialMergeDraft(sources).then
+    const pickedA = adoptMergeSource(initialMergeDraft(sources), sources[0]!, initialThen)
+    expect(pickedA).toEqual({ keepId: 'pref_a', then: '短要求' })
+    const cleared = adoptMergeSource({ keepId: 'pref_a', then: '最长的初始要求' }, sources[0]!, '最长的初始要求')
+    expect(cleared.undo).toBeUndefined()
+    const edited = editMergeDraft(pickedA, '我自己改写的要求')
+    expect(edited).toEqual({ keepId: 'pref_a', then: '我自己改写的要求' })
+    const replaced = adoptMergeSource(edited, sources[2]!, initialThen)
+    expect(replaced).toEqual({ keepId: 'pref_c', then: '中等要求', undo: '我自己改写的要求' })
+    const replacedAgain = adoptMergeSource(replaced, sources[0]!, initialThen)
+    expect(replacedAgain).toEqual({ keepId: 'pref_a', then: '短要求', undo: '我自己改写的要求' })
+  })
+
+  it('treats adopting the already kept rule as a no-op unless forced', () => {
+    const draft = { keepId: 'pref_a', then: '自己改的短要求' }
+    expect(adoptMergeSource(draft, sources[0]!, '最长的初始要求')).toBe(draft)
+    expect(adoptMergeSource(draft, sources[0]!, '最长的初始要求', true)).toEqual({
+      keepId: 'pref_a',
+      then: '短要求',
+      undo: '自己改的短要求',
+    })
+  })
+
+  it('keeps and clears undo correctly across edits, resets and undo', () => {
+    const draft = { keepId: 'pref_a', then: '被覆盖前的草稿', undo: '更早的草稿' }
+    expect(editMergeDraft(draft, '重新编辑')).toEqual({ keepId: 'pref_a', then: '重新编辑' })
+    expect(editMergeDraft({ then: 'x' }, 'y')).toEqual({ then: 'y' })
+    expect(undoMergeDraft(draft)).toEqual({ keepId: 'pref_a', then: '更早的草稿' })
+    const withoutUndo = { keepId: 'pref_a', then: '当前' }
+    expect(undoMergeDraft(withoutUndo)).toBe(withoutUndo)
+    expect(resetMergeKeep(draft)).toEqual({ then: '被覆盖前的草稿', undo: '更早的草稿' })
+    expect(resetMergeKeep(withoutUndo)).toEqual({ then: '当前' })
   })
 })

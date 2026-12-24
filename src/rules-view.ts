@@ -448,6 +448,83 @@ export function similarMergeGroups(rules: readonly RuleView[]): SimilarMergeGrou
   return groups
 }
 
+/** The candidate group a picked selection currently equals, in any click order. */
+export function activeSimilarGroup(
+  groups: readonly SimilarMergeGroup[],
+  picked: readonly string[],
+): SimilarMergeGroup | undefined {
+  return groups.find(group => group.ruleIds.length === picked.length && group.ruleIds.every(id => picked.includes(id)))
+}
+
+/** The pieces of a source rule the merge dialog edits. */
+export interface MergeDraftSource {
+  readonly id: string
+  readonly then: string
+}
+
+/** The merge dialog's kept-target and requirement draft state. */
+export interface MergeDraft {
+  /** Source kept as the merged rule; absent when the merge will create a new rule. */
+  readonly keepId?: string
+  /** The requirement text in the editor. */
+  readonly then: string
+  /** An edited requirement overwritten by an adoption, available to restore once. */
+  readonly undo?: string
+}
+
+/**
+ * Start the dialog from its kept rule when there is one, otherwise from the
+ * longest requirement so the editor carries the most detail.
+ */
+export function initialMergeDraft(sources: readonly MergeDraftSource[], keepId?: string): MergeDraft {
+  const kept = keepId === undefined ? undefined : sources.find(source => source.id === keepId)
+  const seed = kept ?? sources.reduce<MergeDraftSource | undefined>((best, source) => (best === undefined || source.then.length > best.then.length ? source : best), undefined)
+  return {
+    ...(kept === undefined ? {} : { keepId: kept.id }),
+    then: seed?.then ?? '',
+  }
+}
+
+/**
+ * Keep one source and bring its requirement into the editor. A manual edit that
+ * gets replaced is preserved for undo; adopting an already kept rule is a no-op
+ * unless forced by the explicit Use this one action.
+ */
+export function adoptMergeSource(draft: MergeDraft, source: MergeDraftSource, initialThen: string, force = false): MergeDraft {
+  if (!force && draft.keepId === source.id) return draft
+  const undo = source.then !== draft.then && draft.then !== initialThen && draft.undo === undefined ? draft.then : draft.undo
+  return {
+    keepId: source.id,
+    then: source.then,
+    ...(undo === undefined ? {} : { undo }),
+  }
+}
+
+/** Take over a manual edit of the requirement; it is no longer an adopt overwrite. */
+export function editMergeDraft(draft: MergeDraft, then: string): MergeDraft {
+  return {
+    ...(draft.keepId === undefined ? {} : { keepId: draft.keepId }),
+    then,
+  }
+}
+
+/** Merge into a new rule instead of keeping any source; the current draft stays. */
+export function resetMergeKeep(draft: MergeDraft): MergeDraft {
+  return {
+    ...(draft.undo === undefined ? {} : { undo: draft.undo }),
+    then: draft.then,
+  }
+}
+
+/** Restore the requirement an adoption replaced, if one is waiting. */
+export function undoMergeDraft(draft: MergeDraft): MergeDraft {
+  if (draft.undo === undefined) return draft
+  return {
+    ...(draft.keepId === undefined ? {} : { keepId: draft.keepId }),
+    then: draft.undo,
+  }
+}
+
 /** The official merge change body, built only from the picked sources and rule. */
 export interface MergeChangeDraft {
   readonly action: 'merge'
