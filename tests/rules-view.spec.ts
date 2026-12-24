@@ -9,6 +9,7 @@ import {
   ruleSelectableForMerge,
   ruleStrength,
   sameMergeGroup,
+  similarMergeGroups,
   type RuleView,
 } from '../src/rules-view.ts'
 
@@ -233,5 +234,113 @@ describe('merge helpers', () => {
     expect(change !== undefined && 'quotes' in change).toBe(false)
     expect(mergeChangeFor([viewRule()], { scopeTier: 'everywhere', scopeName: '', when: '', then: 'x' })).toBeUndefined()
     expect(mergeChangeFor([viewRule(), viewRule({ id: 'pref_b', mergeVersion: undefined })], { scopeTier: 'everywhere', scopeName: '', when: '', then: 'x' })).toBeUndefined()
+  })
+
+  it('includes intoRuleId only when the target is one of the sources', () => {
+    const sources = [viewRule({ id: 'pref_a' }), viewRule({ id: 'pref_b', mergeVersion: 'b'.repeat(64) })]
+    const rule = { scopeTier: 'everywhere' as const, scopeName: '', when: '', then: 'merged' }
+    expect(mergeChangeFor(sources, rule, { intoRuleId: 'pref_a' })).toEqual({
+      action: 'merge',
+      sourceRuleIds: ['pref_a', 'pref_b'],
+      sourceVersions: ['a'.repeat(64), 'b'.repeat(64)],
+      intoRuleId: 'pref_a',
+      rule,
+    })
+    expect(mergeChangeFor(sources, rule, { intoRuleId: 'pref_c' })).toBeUndefined()
+    expect(mergeChangeFor(sources, rule, { intoRuleId: '' })).toBeUndefined()
+    expect(mergeChangeFor([viewRule(), viewRule({ id: 'pref_b', mergeVersion: undefined })], rule, { intoRuleId: 'pref_a' })).toBeUndefined()
+    expect(mergeChangeFor(sources, rule, { intoRuleId: 'pref_a' }) !== undefined && 'quotes' in mergeChangeFor(sources, rule, { intoRuleId: 'pref_a' })!).toBe(false)
+  })
+})
+
+type RuleSimilarEntry = NonNullable<RuleView['similarTo']>[number]
+
+function similar(ruleId: string, score: number, semantic = false): RuleSimilarEntry {
+  return { ruleId, score, ...(semantic ? { semantic: true } : {}), status: 'on', when: '', then: ruleId }
+}
+
+describe('similarMergeGroups', () => {
+  it('counts two mutually pointing rules as one group', () => {
+    const left = viewRule({ id: 'pref_a', timesSeen: 2, similarTo: [similar('pref_b', 0.93, true)] })
+    const right = viewRule({ id: 'pref_b', similarTo: [similar('pref_a', 0.93, true)] })
+    expect(similarMergeGroups([left, right])).toEqual([
+      { anchorId: 'pref_a', ruleIds: ['pref_a', 'pref_b'], semantic: true, score: 0.93 },
+    ])
+  })
+
+  it('returns one group per independent pair', () => {
+    const first = viewRule({ id: 'pref_a', timesSeen: 1, similarTo: [similar('pref_b', 0.5)] })
+    const second = viewRule({ id: 'pref_b', timesSeen: 1 })
+    const third = viewRule({ id: 'pref_c', timesSeen: 6, similarTo: [similar('pref_d', 0.8)] })
+    const fourth = viewRule({ id: 'pref_d', timesSeen: 4, similarTo: [similar('pref_c', 0.8)] })
+    expect(similarMergeGroups([first, second, third, fourth])).toEqual([
+      { anchorId: 'pref_c', ruleIds: ['pref_c', 'pref_d'], semantic: false, score: 0.8 },
+      { anchorId: 'pref_a', ruleIds: ['pref_a', 'pref_b'], semantic: false, score: 0.5 },
+    ])
+  })
+
+  it('keeps one rule out of two groups when candidates overlap', () => {
+    const a = viewRule({ id: 'pref_a', similarTo: [similar('pref_b', 0.8)] })
+    const b = viewRule({ id: 'pref_b', similarTo: [similar('pref_a', 0.8), similar('pref_c', 0.92, true)] })
+    const c = viewRule({ id: 'pref_c', similarTo: [similar('pref_b', 0.92, true)] })
+    expect(similarMergeGroups([a, b, c])).toEqual([
+      { anchorId: 'pref_b', ruleIds: ['pref_b', 'pref_c', 'pref_a'], semantic: true, score: 0.92 },
+    ])
+  })
+
+  it('accepts a link named by only one side and ignores self or missing targets', () => {
+    const a = viewRule({ id: 'pref_a', similarTo: [similar('pref_b', 0.5)] })
+    const b = viewRule({ id: 'pref_b' })
+    expect(similarMergeGroups([a, b])).toEqual([
+      { anchorId: 'pref_a', ruleIds: ['pref_a', 'pref_b'], semantic: false, score: 0.5 },
+    ])
+    const self = viewRule({ id: 'pref_s', similarTo: [similar('pref_s', 1), similar('pref_ghost', 0.9)] })
+    const other = viewRule({ id: 'pref_o', similarTo: [similar('pref_ghost', 0.8)] })
+    expect(similarMergeGroups([self, other])).toEqual([])
+  })
+
+  it('uses only active, mergeable rules', () => {
+    const pair = (status: RuleView['status'], missingVersion = false) => [
+      viewRule({ id: 'pref_a', status, mergeVersion: missingVersion ? undefined : 'a'.repeat(64), similarTo: [similar('pref_b', 0.9)] }),
+      viewRule({ id: 'pref_b', status, similarTo: [similar('pref_a', 0.9)] }),
+    ]
+    expect(similarMergeGroups(pair('suggested'))).toEqual([])
+    expect(similarMergeGroups(pair('off'))).toEqual([])
+    expect(similarMergeGroups(pair('dismissed'))).toEqual([])
+    expect(similarMergeGroups(pair('on', true))).toEqual([])
+  })
+
+  it('requires the same scope and normalized trigger', () => {
+    const project = { scopeId: 'project:repo', scopeTier: 'project' as const, scopeName: 'repo' }
+    const left = viewRule({ ...project, id: 'pref_a', when: 'files: b.ts, a.ts', similarTo: [similar('pref_b', 0.7)] })
+    const right = viewRule({ ...project, id: 'pref_b', when: 'files: a.ts，b.ts', similarTo: [similar('pref_a', 0.7)] })
+    expect(similarMergeGroups([left, right])).toHaveLength(1)
+    expect(similarMergeGroups([left, viewRule({ ...project, id: 'pref_b', when: 'files: c.ts', similarTo: [similar('pref_a', 0.7)] })])).toEqual([])
+    expect(similarMergeGroups([left, viewRule({ id: 'pref_b', scopeId: 'project:other', scopeTier: 'project', scopeName: 'other', when: 'files: b.ts, a.ts', similarTo: [similar('pref_a', 0.7)] })])).toEqual([])
+  })
+
+  it('returns no groups without similarTo or rules', () => {
+    expect(similarMergeGroups([])).toEqual([])
+    expect(similarMergeGroups([viewRule(), viewRule({ id: 'pref_b' })])).toEqual([])
+  })
+
+  it('reports semantic links and rounds the best score', () => {
+    const a = viewRule({ id: 'pref_a', similarTo: [similar('pref_b', 0.8765, true)] })
+    const b = viewRule({ id: 'pref_b' })
+    expect(similarMergeGroups([a, b])).toEqual([
+      { anchorId: 'pref_a', ruleIds: ['pref_a', 'pref_b'], semantic: true, score: 0.88 },
+    ])
+    const c = viewRule({ id: 'pref_c', similarTo: [similar('pref_d', 0.4)] })
+    const d = viewRule({ id: 'pref_d', similarTo: [similar('pref_c', 0.4, true)] })
+    expect(similarMergeGroups([c, d])[0]).toMatchObject({ semantic: true, score: 0.4 })
+  })
+
+  it('caps each group at the worker limit of twenty sources', () => {
+    const others = Array.from({ length: 21 }, (_, index) => viewRule({ id: `pref_${index + 1}` }))
+    const anchor = viewRule({ id: 'pref_a', similarTo: others.map(other => similar(other.id, 0.7)) })
+    const groups = similarMergeGroups([anchor, ...others])
+    expect(groups).toHaveLength(1)
+    expect(groups[0]?.anchorId).toBe('pref_a')
+    expect(groups[0]?.ruleIds).toEqual(['pref_a', ...others.slice(0, 19).map(other => other.id)])
   })
 })

@@ -370,11 +370,90 @@ export function hasMergePair(rules: readonly RuleView[]): boolean {
   return false
 }
 
+/** One group of mutually similar active rules that can be merged together. */
+export interface SimilarMergeGroup {
+  /** First rule of the group; a merge launched from the group keeps its id. */
+  readonly anchorId: string
+  /** Every rule in the group, anchor first: the order of `sourceRuleIds`. */
+  readonly ruleIds: readonly string[]
+  /** Whether any rule in the group calls another member semantically similar. */
+  readonly semantic: boolean
+  /** Highest similarity score among the pairs in the group. */
+  readonly score: number
+}
+
+/** The entry linking two rules, preferring the left rule's own `similarTo`. */
+function similarBetween(left: RuleView, right: RuleView): RuleSimilar | undefined {
+  const direct = left.similarTo?.find(entry => entry.ruleId === right.id)
+  if (direct !== undefined) return direct
+  return right.similarTo?.find(entry => entry.ruleId === left.id)
+}
+
+/** The largest group of merge sources the worker accepts. */
+const MERGE_GROUP_LIMIT = 20
+
+/**
+ * Group active rules claude-mem calls similar into disjoint merge candidates.
+ *
+ * Mirrors the official work-view grouping: only enabled rules take part, both
+ * rules must share a scope and trigger, the link is read in either direction,
+ * rules are picked by match count then occurrences, and one rule belongs to at
+ * most one group. Each group is capped at the worker's 20 merge sources.
+ */
+export function similarMergeGroups(rules: readonly RuleView[]): SimilarMergeGroup[] {
+  const candidates = rules.filter(rule => rule.status === 'on' && ruleMergeable(rule))
+  const ranked = candidates.map((rule, index) => {
+    const matches: { readonly other: RuleView; readonly entry: RuleSimilar }[] = []
+    for (const other of candidates) {
+      if (other === rule || other.id === rule.id) continue
+      if (!sameMergeGroup(rule, other)) continue
+      const entry = similarBetween(rule, other)
+      if (entry !== undefined) matches.push({ other, entry })
+    }
+    matches.sort((left, right) => Number(right.entry.semantic === true) - Number(left.entry.semantic === true) || right.entry.score - left.entry.score)
+    return { rule, matches, index }
+  })
+  ranked.sort((left, right) => right.matches.length - left.matches.length || right.rule.timesSeen - left.rule.timesSeen || left.index - right.index)
+  const grouped = new Set<string>()
+  const groups: SimilarMergeGroup[] = []
+  for (const { rule, matches } of ranked) {
+    if (grouped.has(rule.id)) continue
+    const members: RuleView[] = [rule]
+    for (const match of matches) {
+      if (members.length >= MERGE_GROUP_LIMIT) break
+      if (grouped.has(match.other.id)) continue
+      members.push(match.other)
+    }
+    if (members.length < 2) continue
+    for (const member of members) grouped.add(member.id)
+    const ids = new Set(members.map(member => member.id))
+    const semantic = members.some(member => (member.similarTo ?? []).some(entry => entry.semantic === true && entry.ruleId !== member.id && ids.has(entry.ruleId)))
+    let best = 0
+    for (let left = 0; left < members.length; left += 1) {
+      for (let right = left + 1; right < members.length; right += 1) {
+        const a = members[left]
+        const b = members[right]
+        if (a === undefined || b === undefined) continue
+        const entry = similarBetween(a, b)
+        if (entry !== undefined && entry.score > best) best = entry.score
+      }
+    }
+    groups.push({
+      anchorId: rule.id,
+      ruleIds: members.map(member => member.id),
+      semantic,
+      score: Math.round(best * 100) / 100,
+    })
+  }
+  return groups
+}
+
 /** The official merge change body, built only from the picked sources and rule. */
 export interface MergeChangeDraft {
   readonly action: 'merge'
   readonly sourceRuleIds: readonly string[]
   readonly sourceVersions: readonly string[]
+  readonly intoRuleId?: string
   readonly rule: {
     readonly scopeTier: 'everywhere' | 'project' | 'situation'
     readonly scopeName: string
@@ -386,8 +465,11 @@ export interface MergeChangeDraft {
 export function mergeChangeFor(
   sources: readonly RuleView[],
   rule: MergeChangeDraft['rule'],
+  options?: { readonly intoRuleId?: string },
 ): MergeChangeDraft | undefined {
   if (sources.length < 2) return undefined
+  const intoRuleId = options?.intoRuleId
+  if (intoRuleId !== undefined && !sources.some(source => source.id === intoRuleId)) return undefined
   const sourceVersions: string[] = []
   for (const source of sources) {
     if (source.mergeVersion === undefined) return undefined
@@ -397,6 +479,7 @@ export function mergeChangeFor(
     action: 'merge',
     sourceRuleIds: sources.map(source => source.id),
     sourceVersions,
+    ...(intoRuleId === undefined ? {} : { intoRuleId }),
     rule,
   }
 }
