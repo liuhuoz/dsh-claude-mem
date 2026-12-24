@@ -2,6 +2,28 @@
 
 Fork of [Bleed00/dsh-claude-mem](https://github.com/Bleed00/dsh-claude-mem), starting from upstream 0.1.5.
 
+## 1.5.5
+
+### Added
+
+- My Rules now picks up claude-mem's own merge suggestions. Active rules the worker reports as similar (`similarTo`) are grouped against the same scope and trigger into up to 20-source candidates; the merge button carries a count bubble, and merge mode lists each candidate as a numbered chip. A chip replaces the selection with that group and opens the merge dialog directly; cancelling keeps the group picked. The chips expose the grouped requirements, semantic/match score and default kept rule in their tooltip, accessible name and — for the semantic note or percentage — the dialog itself.
+- The merge dialog now chooses which source stays: clicking a source card or its "Use this one" button sets it as the kept rule (`intoRuleId`). The highlight border, "Kept as result" tag, kept-rule subtitle, requirement editor and preview all follow that choice, and the selected rule is what the submit keeps; candidate groups start with their anchor kept, plain manual picks start as a new rule. "Create a new rule instead" clears the kept target without losing the draft, and a requirement a click replaced can be undone. Source cards are a keyboard-accessible radio group, and dialogs trap focus, close on Escape and return focus to the control that opened them.
+
+### Changed
+
+- The Rules view and merge contract follow claude-mem's official work-view payload: rule records project `scopeId`, `mergeVersion`, `similarTo`, `records` and an object-shaped `replacedBy`, with scope tier and name derived from `ruleScopes` instead of the rule itself. Merges post to `/api/work-view/rules` with `action:"merge"`, `sourceRuleIds`, `sourceVersions` and the optional `intoRuleId`; the client no longer sends `quotes` or uses the old split merge route.
+- The merge dialog's evidence is read-only: it lists each source rule's own `quotes` exactly as the worker returned them and no longer offers quote checkboxes or walks `replacedBy` ancestors. Quote aggregation, occurrence discounting and the generated `MY-RULES.md` are the server's job. For older workers the host-side fallback implements the same official semantics — scope/trigger validation, version conflicts, keeping the chosen target's id and attribution, archiving the other sources, deduplicating quotes (newest time, up to three), discounting overlaps and rendering the file with the official grouping and owner-over-approved precedence.
+
+### Fixed
+
+- Merge sources are gated to current rules in the same scope and normalised trigger (`on`, `off` or `suggested`, all carrying a `mergeVersion`), the dialog locks the shared scope and condition, and conflicts (409) refresh the snapshot and make the user reselect changed sources. Rule field limits, merge status handling and shared validation now match upstream's contract.
+
+## 1.5.4
+
+### Fixed
+
+- The overview's vector-search pill reads `/api/search/status` instead of the retired `/api/chroma/status`, maps its states to localized labels (standby, installing, loading, ready, unavailable, not enabled) and shows `indexed/total` progress with the model or reason on hover; the panel no longer shows a blank badge from the old `chroma: null` reading.
+
 ## 1.5.3
 
 ### Changed
