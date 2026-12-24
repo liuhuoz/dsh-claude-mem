@@ -13,7 +13,7 @@ import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react
 import type { ReactNode } from 'react'
 import { Button, Input, Switch, Tooltip } from '@deepseek-ai/dsh-client-ui-primitives'
 import type { ConfigPageForm } from '@deepseek-ai/dsh-client-ui-plugin-manager/client'
-import { hasMergePair, mergeChangeFor, ruleSelectableForMerge, ruleStrength, type RuleView, type RulesSnapshot } from '../rules-view.js'
+import { hasMergePair, mergeChangeFor, ruleSelectableForMerge, ruleStrength, similarMergeGroups, type RuleView, type RulesSnapshot, type SimilarMergeGroup } from '../rules-view.js'
 import { ChevronDownIcon, ChevronUpIcon } from './icon.js'
 import type { Translate } from './messages.js'
 
@@ -196,8 +196,34 @@ const styles = {
   quoteAt: { fontSize: 11, color: 'var(--dsw-alias-label-tertiary)' } as const,
   quoteKind: { fontSize: 10.5, padding: '0 6px', borderRadius: 999, background: 'var(--dsw-alias-interactive-bg-hover)', color: 'var(--dsw-alias-label-secondary)', marginLeft: 6 } as const,
   quoteText: { margin: '3px 0 0', fontSize: 12.5, lineHeight: '19px' } as const,
+  mergeBadge: {
+    position: 'absolute',
+    top: -5,
+    right: -5,
+    minWidth: 14,
+    height: 14,
+    padding: '0 3px',
+    boxSizing: 'border-box',
+    borderRadius: 999,
+    background: 'var(--dsw-alias-brand-primary)',
+    color: 'var(--dsw-alias-label-primary-inverted)',
+    boxShadow: '0 0 0 1px var(--dsw-alias-bg-layer-1)',
+    fontSize: 9.5,
+    fontWeight: 600,
+    lineHeight: '14px',
+    textAlign: 'center',
+    whiteSpace: 'nowrap',
+    pointerEvents: 'none',
+  } as const,
   mergeBar: { display: 'flex', alignItems: 'center', gap: 8, padding: '8px 10px', border: '1px solid var(--dsw-alias-border-l2)', borderRadius: 10, background: 'var(--dsw-alias-bg-layer-1)' } as const,
-  mergeBarText: { fontSize: 12, color: 'var(--dsw-alias-label-secondary)', marginRight: 'auto' } as const,
+  mergeBarLeft: { display: 'flex', alignItems: 'center', gap: 8, flex: '1 1 0', minWidth: 0 } as const,
+  mergeBarText: { fontSize: 12, color: 'var(--dsw-alias-label-secondary)', whiteSpace: 'nowrap' } as const,
+  mergeCandidatesLabel: { fontSize: 11, color: 'var(--dsw-alias-label-tertiary)', whiteSpace: 'nowrap', flex: 'none' } as const,
+  mergeChipRow: { display: 'flex', alignItems: 'center', gap: 6, minWidth: 0, overflowX: 'auto', overflowY: 'hidden', scrollbarWidth: 'none', padding: '3px', margin: '-3px' } as const,
+  mergeChip: { flex: 'none', width: 22, height: 22, padding: 0, borderRadius: 999, border: '1px solid var(--dsw-alias-border-l2)', background: 'transparent', color: 'var(--dsw-alias-label-secondary)', fontSize: 11, fontWeight: 600, lineHeight: '20px', textAlign: 'center', cursor: 'pointer' } as const,
+  mergeChipActive: { borderColor: 'var(--dsw-alias-brand-primary)', background: 'color-mix(in srgb, var(--dsw-alias-brand-primary) 12%, transparent)', color: 'var(--dsw-alias-label-primary)' } as const,
+  mergeChipDisabled: { opacity: 0.55, cursor: 'not-allowed' } as const,
+  mergeKeepTag: { background: 'color-mix(in srgb, var(--dsw-alias-brand-primary) 14%, transparent)', color: 'var(--dsw-alias-label-primary)' } as const,
   mergeSource: { padding: '8px 10px', background: 'var(--dsw-alias-bg-layer-3)', border: '1px solid var(--dsw-alias-border-l2)', borderRadius: 10 } as const,
   mergeHead: { margin: '14px 0 6px', fontSize: 11, fontWeight: 600, letterSpacing: '.04em', textTransform: 'uppercase', color: 'var(--dsw-alias-label-secondary)' } as const,
 } as const
@@ -631,14 +657,32 @@ function mergeStatusOf(rule: RuleView, t: Translate): { readonly label: string; 
   return { label: t('rulesMergeSourceOn'), tone: { background: 'color-mix(in srgb, #16a34a 14%, transparent)', color: '#15803d' } }
 }
 
+/** Whether the picked ids are exactly this candidate group, regardless of click order. */
+function sameRuleSet(ruleIds: readonly string[], picked: readonly string[]): boolean {
+  return ruleIds.length === picked.length && ruleIds.every(id => picked.includes(id))
+}
+
+/** The hover/focus summary of one similar-rule candidate group. */
+function candidateTooltip(group: SimilarMergeGroup, rules: readonly RuleView[], t: Translate): string {
+  const lines = group.ruleIds.map((id, index) => {
+    const then = (rules.find(rule => rule.id === id)?.then ?? '').trim()
+    return (index + 1) + '. ' + (then.length > 72 ? then.slice(0, 72) + '…' : then)
+  })
+  lines.push(t('rulesMergeCandidateKeep'))
+  lines.push(group.semantic ? t('rulesMergeCandidateSemantic') : t('rulesMergeCandidateScore', { pct: Math.round(group.score * 100) }))
+  return lines.join('\n')
+}
+
 /**
  * Merge mode's dialog: the rules going in and the rule that comes out. The
  * evidence is read-only: each selected rule's own quotes are shown as they
  * arrived from the worker, with no selection or aggregation here.
  */
-function MergeDialog({ all, sourceIds, projects, t, busy, onCancel, onConfirm }: {
+function MergeDialog({ all, sourceIds, keepId, projects, t, busy, onCancel, onConfirm }: {
   all: readonly RuleView[]
   sourceIds: readonly string[]
+  /** Candidate anchor kept as the merged rule; omitted for a plain manual merge. */
+  keepId?: string | undefined
   projects: readonly string[]
   t: Translate
   busy: boolean
@@ -647,6 +691,7 @@ function MergeDialog({ all, sourceIds, projects, t, busy, onCancel, onConfirm }:
 }): JSX.Element {
   const sources = sourceIds.map(id => all.find(rule => rule.id === id)).filter((rule): rule is RuleView => rule !== undefined)
   const quoteCount = sources.reduce((count, rule) => count + rule.quotes.length, 0)
+  const kept = keepId !== undefined && sources.some(rule => rule.id === keepId)
   // Merge sources share one scope and trigger, so those fields are locked to the
   // first source; only the merged requirement is edited.
   const anchor = sources[0]
@@ -692,7 +737,7 @@ function MergeDialog({ all, sourceIds, projects, t, busy, onCancel, onConfirm }:
       <div style={styles.dialogHead}>
         <div style={{ minWidth: 0 }}>
           <h3 style={{ margin: 0, fontSize: 14, fontWeight: 600 }}>{t('rulesMergeTitle')}</h3>
-          <p style={{ margin: '4px 0 0', fontSize: 11.5, color: 'var(--dsw-alias-label-tertiary)', lineHeight: '17px' }}>{t('rulesMergeSub')}</p>
+          <p style={{ margin: '4px 0 0', fontSize: 11.5, color: 'var(--dsw-alias-label-tertiary)', lineHeight: '17px' }}>{kept ? t('rulesMergeSubKeep') : t('rulesMergeSub')}</p>
         </div>
         <div style={{ marginLeft: 'auto' }}>
           <Button size="sm" variant="ghost" aria-label={t('rulesCancel')} onClick={onCancel}><CloseIcon /></Button>
@@ -708,6 +753,7 @@ function MergeDialog({ all, sourceIds, projects, t, busy, onCancel, onConfirm }:
                 <div key={rule.id} style={styles.mergeSource}>
                   <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
                     <span style={{ ...styles.tag, ...status.tone }}>{status.label}</span>
+                    {kept && rule.id === keepId ? <span style={{ ...styles.tag, ...styles.mergeKeepTag }}>{t('rulesMergeKeepTarget')}</span> : null}
                     <span style={{ fontSize: 11, color: 'var(--dsw-alias-label-tertiary)' }}>{t('rulesRequests', { count: rule.timesSeen })}</span>
                     <span style={{ marginLeft: 'auto' }}>
                       <Button
@@ -829,6 +875,8 @@ export function RulesTab({ t, form }: { t: Translate; form?: ConfigPageForm | un
   const [merging, setMerging] = useState(false)
   const [workspaces, setWorkspaces] = useState<readonly string[]>([])
   const injectOn = form?.state?.value?.injectRules === true
+  const candidateGroups = load.kind === 'ready' ? similarMergeGroups(load.snapshot.rules) : []
+  const activeGroup = candidateGroups.find(group => sameRuleSet(group.ruleIds, picked))
 
   /** Read one list's scroll position: which edge hides a gradient, and whether it scrolls. */
   const measure = useCallback((element: HTMLDivElement | null, apply: (next: ListEdges) => void): void => {
@@ -974,7 +1022,8 @@ export function RulesTab({ t, form }: { t: Translate; form?: ConfigPageForm | un
       return
     }
     const sources = picked.map(id => load.snapshot.rules.find(item => item.id === id)).filter((source): source is RuleView => source !== undefined)
-    const change = sources.length === picked.length ? mergeChangeFor(sources, rule) : undefined
+    const active = similarMergeGroups(load.snapshot.rules).find(group => sameRuleSet(group.ruleIds, picked))
+    const change = sources.length === picked.length ? mergeChangeFor(sources, rule, active === undefined ? undefined : { intoRuleId: active.anchorId }) : undefined
     if (change === undefined) {
       showToast(t('rulesMergeFailed'))
       return
@@ -1059,6 +1108,9 @@ export function RulesTab({ t, form }: { t: Translate; form?: ConfigPageForm | un
   const dismissed = rules.filter(rule => rule.status === 'dismissed').sort(byRequests)
   /** Whether at least one compatible pair of mergeable rules exists. */
   const mergeable = hasMergePair(rules)
+  const mergeLabel = candidateGroups.length > 0 && !mergeMode
+    ? t('rulesMergeWithCandidates', { count: candidateGroups.length })
+    : t('rulesMerge')
   const pickedReady = picked.length >= 2 && picked.every(id => rules.some(rule => rule.id === id && rule.mergeVersion !== undefined))
 
   const section = (key: 'inUse' | 'suggest', list: readonly RuleView[], open: boolean, setOpen: (next: boolean) => void, empty: string, inUseCard: boolean): JSX.Element => {
@@ -1091,11 +1143,12 @@ export function RulesTab({ t, form }: { t: Translate; form?: ConfigPageForm | un
         </h3>
         <div style={styles.headActions}>
           {key === 'inUse' ? (
-            <Tooltip label={t('rulesMerge')} side="top" portal delayMs={90}>
+            <Tooltip label={mergeLabel} side="top" portal delayMs={90}>
               <Button
                 size="sm"
                 variant={mergeMode ? 'primary' : 'ghost'}
-                aria-label={t('rulesMerge')}
+                aria-label={mergeLabel}
+                style={{ position: 'relative' }}
                 disabled={!mergeMode && !mergeable}
                 onClick={() => {
                   if (mergeMode) {
@@ -1107,6 +1160,7 @@ export function RulesTab({ t, form }: { t: Translate; form?: ConfigPageForm | un
                 }}
               >
                 <MergeIcon />
+                {candidateGroups.length > 0 && !mergeMode ? <span aria-hidden="true" style={styles.mergeBadge}>{candidateGroups.length}</span> : null}
               </Button>
             </Tooltip>
           ) : null}
@@ -1246,7 +1300,39 @@ export function RulesTab({ t, form }: { t: Translate; form?: ConfigPageForm | un
           only way out of merge mode with it. */}
       {mergeMode ? (
         <div style={styles.mergeBar}>
-          <span style={styles.mergeBarText}>{t('rulesMergePicked', { count: picked.length })}</span>
+          <div style={styles.mergeBarLeft}>
+            {candidateGroups.length > 0 ? (
+              <>
+                <span style={styles.mergeCandidatesLabel}>{t('rulesMergeCandidates')}</span>
+                <div style={styles.mergeChipRow}>
+                  {candidateGroups.map((group, index) => {
+                    const active = activeGroup === group
+                    const disabled = busy || merging
+                    return (
+                      <Tooltip key={group.anchorId} label={candidateTooltip(group, rules, t)} side="bottom" portal delayMs={90} maxWidth={280}>
+                        <button
+                          type="button"
+                          aria-label={t('rulesMergeCandidateAria', { index: index + 1, count: group.ruleIds.length })}
+                          aria-pressed={active}
+                          disabled={disabled}
+                          style={{ ...styles.mergeChip, ...(active ? styles.mergeChipActive : null), ...(disabled ? styles.mergeChipDisabled : null) }}
+                          onClick={() => {
+                            setPicked([...group.ruleIds])
+                            setMerging(true)
+                          }}
+                        >
+                          {index + 1}
+                        </button>
+                      </Tooltip>
+                    )
+                  })}
+                </div>
+                {picked.length > 0 ? <span style={styles.mergeBarText}>{t('rulesMergePicked', { count: picked.length })}</span> : null}
+              </>
+            ) : (
+              <span style={styles.mergeBarText}>{t('rulesMergePicked', { count: picked.length })}</span>
+            )}
+          </div>
           <Button size="sm" variant="primary" disabled={busy || !pickedReady} onClick={() => setMerging(true)}>{t('rulesMergeGo', { count: picked.length })}</Button>
           <Button size="sm" variant="outline" disabled={busy || picked.length === 0} onClick={() => setPicked([])}>{t('rulesMergeClear')}</Button>
           <Button size="sm" variant="ghost" onClick={() => { setMergeMode(false); setPicked([]) }}>{t('rulesMergeCancel')}</Button>
@@ -1289,6 +1375,7 @@ export function RulesTab({ t, form }: { t: Translate; form?: ConfigPageForm | un
         <MergeDialog
           all={rules}
           sourceIds={picked}
+          keepId={activeGroup?.anchorId}
           projects={projectNames}
           t={t}
           busy={busy}
