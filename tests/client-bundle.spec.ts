@@ -166,8 +166,16 @@ describe('client bundle', () => {
     expect(registrations.map(options => options.name)).toEqual(['plugins.row.config', 'plugins.bundle.config'])
   })
 
-  /** Apply the bundle against a shell that serves the command channel. */
-  const applyWithModeSeats = (value?: Record<string, unknown>) => {
+  /**
+   * Apply the bundle against a shell that serves the command channel.
+   * `resolveInject` decides which dependency spellings a runtime can satisfy;
+   * omitted, every spelling resolves, as on DSH 0.4 where both normalize to
+   * the colon key.
+   */
+  const applyWithModeSeats = (
+    value?: Record<string, unknown>,
+    resolveInject?: (deps: readonly string[]) => boolean,
+  ) => {
     const exports = entry!.factory(requireStub)
     const registrations: Array<Record<string, unknown>> = []
     const calls: Array<{ sessionId: string; line: string }> = []
@@ -212,6 +220,7 @@ describe('client bundle', () => {
       locale: { register: dispose },
       slots,
       inject: (deps: string[], run: (inner: unknown) => unknown) => {
+        if (resolveInject !== undefined && !resolveInject(deps)) return dispose()
         run(deps.includes('configForms') ? { slots, remote, configForms } : { slots, remote })
         return dispose()
       },
@@ -233,6 +242,24 @@ describe('client bundle', () => {
       expect(seat).toMatchObject({ id: 'dsh-claude-mem-readonly', locale: 'dsh-claude-mem' })
       expect(typeof seat.inject).toBe('function')
     }
+  })
+
+  it.skipIf(entry === undefined)('mounts through the dotted command key on older runtimes', () => {
+    const attempted: string[][] = []
+    const { registrations } = applyWithModeSeats(undefined, (deps) => {
+      if (deps.includes('remote.commands') || deps.includes('remote:commands')) attempted.push([...deps])
+      return !deps.includes('remote:commands')
+    })
+    expect(attempted).toEqual([
+      ['slots', 'remote', 'remote:commands'],
+      ['slots', 'remote', 'remote.commands'],
+    ])
+    expect(registrations.filter(options => String(options.name ?? '').startsWith('conversation.'))).toHaveLength(4)
+  })
+
+  it.skipIf(entry === undefined)('mounts through the colon command key on newer runtimes', () => {
+    const { registrations } = applyWithModeSeats(undefined, deps => !deps.includes('remote.commands'))
+    expect(registrations.filter(options => String(options.name ?? '').startsWith('conversation.'))).toHaveLength(4)
   })
 
   it.skipIf(entry === undefined)('mounts only the seat the configuration chose', () => {

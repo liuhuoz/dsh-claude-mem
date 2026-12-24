@@ -176,6 +176,17 @@ function seatFlags(value: Record<string, unknown> | undefined): Partial<Record<S
 }
 
 /**
+ * The remote command namespace, under both associated-service spellings.
+ * DSH 0.4 normalizes the dotted legacy key to `remote:commands`; older
+ * Cordis only registers the dotted name. Both injections may activate on
+ * the newer runtime, so the first one to arrive owns the seats.
+ */
+const MODE_INJECT_DEPENDENCIES: readonly (readonly string[])[] = [
+  ['slots', 'remote', 'remote:commands'],
+  ['slots', 'remote', 'remote.commands'],
+]
+
+/**
  * Register the read-only control into every seat the shell offers and this
  * configuration keeps on.
  *
@@ -189,12 +200,14 @@ function seatFlags(value: Record<string, unknown> | undefined): Partial<Record<S
 function registerMemoryMode(ctx: Context): () => void {
   const seat = ctx as unknown as ModeSeat
   if (typeof seat.inject !== 'function') return () => {}
-  let stop: (() => void) | undefined
+  const stops: Array<() => void> = []
+  let active: (() => void) | undefined
   try {
-    const result = seat.inject(['slots', 'remote', 'remote.commands'], (inner) => {
+    const activate = (inner: { slots?: SlotFace; remote?: RemoteFace; configForms?: ConfigFormsFace }): (() => void) | void => {
       const slots = inner.slots
       const remote = inner.remote
       if (slots === undefined || remote === undefined) return
+      if (active !== undefined) return
       const placed = new Map<SeatKey, () => void>()
       let stopScope: (() => void) | undefined
 
@@ -288,7 +301,7 @@ function registerMemoryMode(ctx: Context): () => void {
         /* a shell without the settings service keeps every seat */
       }
 
-      return () => {
+      const release = (): void => {
         try {
           stopForms?.()
         } catch {
@@ -299,25 +312,44 @@ function registerMemoryMode(ctx: Context): () => void {
         } catch {
           /* as above */
         }
-        for (const release of placed.values()) {
+        for (const releaseSeat of placed.values()) {
           try {
-            release()
+            releaseSeat()
           } catch {
             /* as above */
           }
         }
         placed.clear()
+        if (active === release) active = undefined
       }
-    })
-    stop = typeof result === 'function' ? result : undefined
+      active = release
+      return release
+    }
+    let accepted = 0
+    let failure: unknown
+    for (const deps of MODE_INJECT_DEPENDENCIES) {
+      try {
+        const result = seat.inject(deps, activate)
+        accepted += 1
+        if (typeof result === 'function') stops.push(result)
+      } catch (error) {
+        failure = error
+      }
+    }
+    if (accepted === 0 && failure !== undefined) {
+      console.error('dsh-claude-mem: registering the memory read-only control failed', failure)
+    }
   } catch (error) {
     console.error('dsh-claude-mem: registering the memory read-only control failed', error)
   }
   return () => {
-    try {
-      stop?.()
-    } catch {
-      /* as above */
+    for (const stop of stops) {
+      try {
+        stop()
+      } catch {
+        /* as above */
+      }
     }
+    stops.length = 0
   }
 }
