@@ -2,6 +2,12 @@
 
 Fork of [Bleed00/dsh-claude-mem](https://github.com/Bleed00/dsh-claude-mem), starting from upstream 0.1.5.
 
+## 1.5.6
+
+### Fixed
+
+- The read-only memory-mode seats work with newer DSH releases, which moved the command Remote to the `remote:commands` service key. The client injects both `remote:commands` and the legacy `remote.commands` spelling and lets the first runtime-supported activation own the four seats, so older DSH releases keep the control and newer runtimes register it once.
+
 ## 1.5.5
 
 ### Added
