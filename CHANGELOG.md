@@ -2,6 +2,12 @@
 
 Fork of [Bleed00/dsh-claude-mem](https://github.com/Bleed00/dsh-claude-mem), starting from upstream 0.1.5.
 
+## 1.5.7
+
+### Changed
+
+- `engines.dsh` now admits the DSH 0.4 line: the upper bound moves from `<0.4.0-0` to `<0.5.0-0`, so DSH 0.4 releases accept and load the plugin.
+
 ## 1.5.6
 
 ### Fixed
